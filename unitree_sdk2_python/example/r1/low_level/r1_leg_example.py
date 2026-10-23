@@ -15,6 +15,8 @@ RIGHT_KNEE = 9
 LEFT_HIP_PITCH = 0
 LEFT_KNEE = 3
 
+RIGHT_ELBOW = 25
+
 GAINS_HOLD = (60.0, 2.0)    # tutti i giunti che devono stare fermi
 GAINS_LEG = (80.0, 2.0)     # anca e ginocchio che sollevano la gamba (piu' rigidi: reggono il peso)
 
@@ -67,12 +69,14 @@ class LegExample:
         # 2) fase s: 0 -> 1 -> 0 con andamento morbido (parte e arriva ferma)
         s_dx = 0.5 * (1.0 - math.cos(2.0 * math.pi * t / PERIOD))
         s_sx = 0.5 * (1.0 - math.cos(2.0 * math.pi * (t - PERIOD / 2) / PERIOD))
+        wave_elbow = math.sin(2.0 * math.pi * 1.0 * t)
 
         # 3) coscia in avanti e ginocchio piegato, insieme, nella stessa fase
         self.SetMotor(RIGHT_HIP_PITCH, HIP_MAX * s_dx, *GAINS_LEG)
         self.SetMotor(RIGHT_KNEE, KNEE_MAX * s_dx, *GAINS_LEG)
         self.SetMotor(LEFT_HIP_PITCH, HIP_MAX * s_sx, *GAINS_LEG)
         self.SetMotor(LEFT_KNEE, KNEE_MAX * s_sx, *GAINS_LEG)
+        self.SetMotor(RIGHT_ELBOW, wave_elbow, 30.0, 1.0)
 
         self.low_cmd.crc = self.crc.Crc(self.low_cmd)
         self.pub.Write(self.low_cmd)
