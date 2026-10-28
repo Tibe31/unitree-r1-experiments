@@ -1,0 +1,3 @@
+# Terminazioni di riga: sempre LF (il repo si usa da WSL/Linux)
+*.sh text eol=lf
+*.py text eol=lf
