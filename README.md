@@ -1,13 +1,14 @@
 # unitree-r1-experiments
 
-Esperimenti di controllo a basso livello del robot **Unitree R1** in simulazione (MuJoCo), con esempi
-guidati per imparare come funziona il ciclo controllore <-> robot.
+Esperimenti di controllo del robot **Unitree R1** in simulazione (MuJoCo): esempi a basso livello per imparare
+come funziona il ciclo controllore <-> robot e un controllore che fa **camminare** il robot con una policy di
+reinforcement learning addestrata con [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab).
 
 Questo repository contiene **solo i file modificati o aggiunti** rispetto ai due repository ufficiali di Unitree.
 Vanno copiati sopra i cloni originali, nello stesso percorso.
 
 Chi lavora nel workspace (`~/workspace`, dove stanno i cloni e il virtualenv) aggiorna questo repository con
-`./sync.sh`, che copia i sei file da `~/workspace` qui dentro; poi si fa il commit. Git non puo' tracciare file
+`./sync.sh`, che copia qui dentro i file modificati o nuovi trovati in `~/workspace`; poi si fa il commit. Git non puo' tracciare file
 dentro un altro repository annidato, per questo il repo e' separato dal workspace.
 
 ## Come ricreare l'ambiente
@@ -54,6 +55,31 @@ python r1_leg_example.py         # gambe: coscia in avanti + ginocchio, a fasi a
 Dominio DDS `1` e interfaccia `lo`, come in `config.py`. L'avviso
 `selected interface "lo" is not multicast-capable` e' innocuo.
 
+## Far camminare l'R1 con una policy addestrata
+
+`r1_velocity_policy_controller.py` esegue un `policy.onnx` addestrato sul task `Unitree-R1-Flat` di
+`unitree_rl_mjlab` (inseguimento di velocita' su terreno piano). **La policy non e' inclusa in questo repository**:
+va addestrata (circa 2 ore su una RTX 5060 portatile con 8 GB).
+
+```bash
+# 1) addestramento (ambiente di unitree_rl_mjlab, Python 3.11)
+python scripts/train.py Unitree-R1-Flat --env.scene.num-envs=2048 \
+  --agent.max-iterations=3000 --agent.logger=tensorboard
+# produce logs/rsl_rl/r1_velocity/<data>/policy.onnx (e un checkpoint model_*.pt ogni 100 iterazioni)
+
+# 2) nell'ambiente di unitree_sdk2_python serve onnxruntime
+pip install onnxruntime
+
+# 3) simulatore in un terminale, controllore in un altro
+cd unitree_sdk2_python/example/r1/low_level
+python r1_velocity_policy_controller.py /percorso/policy.onnx --dry-run   # la rete gira ma non comanda i motori
+python r1_velocity_policy_controller.py /percorso/policy.onnx --vx 0.3    # il robot cammina
+```
+
+Il robot parte appeso alla elastic band: per camminare a terra spegnila con il tasto `9` nella finestra di MuJoCo
+(`7` e `8` la accorciano e la allungano). `--vx`, `--vy`, `--wz` fissano il comando di velocita' (limiti
+−0.5..1.0 m/s, −0.5..0.5 m/s, −1..1 rad/s).
+
 ## Cosa e' stato cambiato rispetto all'originale
 
 ### `unitree_mujoco/simulate_python/`
@@ -75,7 +101,15 @@ Dominio DDS `1` e interfaccia `lo`, come in `config.py`. L'avviso
 - **`r1_low_level_example.py`**: tre fasi da 3 s (rampa alla posa zero, caviglie in modo PR, caviglie e polsi in
   modo AB), con gain su tutti i giunti.
 - **`r1_arm_example.py`** *(nuovo)*: esempio minimale per imparare a muovere un braccio.
-- **`r1_leg_example.py`** *(nuovo)*: coscia e ginocchio che salgono e scendono, alternati tra le due gambe.
+- **`r1_leg_example.py`** *(nuovo)*: coscia e ginocchio che salgono e scendono, alternati tra le due gambe;
+  fa oscillare il polso sinistro.
+- **`r1_velocity_policy_controller.py`** *(nuovo)*: controllore che esegue la policy ONNX. Costruisce le 83
+  osservazioni dal `LowState` (velocita' angolare, gravita' proiettata, comando, fase del passo, posizione e velocita'
+  dei giunti, ultima azione), calcola `posa_default + azione * scala` e ripubblica il comando ogni 5 ms (la policy
+  gira a 50 Hz). Ordine dei giunti, posa di default, guadagni PD e **scala delle azioni per giunto** sono letti dai
+  metadati dell'ONNX: il `deploy.yaml` del repo di addestramento ha invece 0.25 per tutti i giunti, che non
+  corrisponde all'addestramento (la scala vera e' `0.25 * effort / stiffness`, da 0.15 a 0.4125). I 5 giunti che la
+  policy non conosce vengono tenuti a 0. Se il busto si inclina di oltre 1 rad smorza i motori.
 
 ## Limiti noti
 
@@ -83,7 +117,12 @@ Dominio DDS `1` e interfaccia `lo`, come in `config.py`. L'avviso
   28 sono giunti fittizi. La testa (indici IDL 29-30) non esiste nel modello.
 - Il bridge tratta le caviglie A/B come giunti seriali pitch/roll: e' un'approssimazione del meccanismo
   parallelo reale.
-- Il robot e' sospeso dalla band: non c'e' un controllore di equilibrio, quindi senza band cade.
+- Gli esempi a basso livello non hanno un controllore di equilibrio: restano sospesi alla band: senza di essa cadrebbero.
+  Con la policy il robot cammina a terra senza band (provato in simulazione, a vista, con `--vx 0.3`).
+- Per la camminata non e' stata misurata la velocita' reale ne' sono stati provati sistematicamente altri comandi, il
+  comando nullo o le spinte. Il PD del bridge calcola la coppia solo quando arriva un `LowCmd`: il controllore deve
+  quindi ripubblicare ogni passo fisico (5 ms).
+- Nessuna prova sul robot reale.
 
 ## Licenza
 
