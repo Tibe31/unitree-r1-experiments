@@ -5,7 +5,8 @@ come funziona il ciclo controllore <-> robot e un controllore che fa **camminare
 reinforcement learning addestrata con [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab).
 
 Questo repository contiene **solo i file modificati o aggiunti** rispetto ai due repository ufficiali di Unitree.
-Vanno copiati sopra i cloni originali, nello stesso percorso.
+Vanno copiati sopra i cloni originali, nello stesso percorso. Fa eccezione la cartella `unitree_rl_mjlab/`, che non
+e' una copia da sovrapporre a un clone ma raccoglie versioni, comandi, parametri e la policy addestrata.
 
 Chi lavora nel workspace (`~/workspace`, dove stanno i cloni e il virtualenv) aggiorna questo repository con
 `./sync.sh`, che copia qui dentro i file modificati o nuovi trovati in `~/workspace`; poi si fa il commit. Git non puo' tracciare file
@@ -58,11 +59,13 @@ Dominio DDS `1` e interfaccia `lo`, come in `config.py`. L'avviso
 ## Far camminare l'R1 con una policy addestrata
 
 `r1_velocity_policy_controller.py` esegue un `policy.onnx` addestrato sul task `Unitree-R1-Flat` di
-`unitree_rl_mjlab` (inseguimento di velocita' su terreno piano). **La policy non e' inclusa in questo repository**:
-va addestrata (circa 2 ore su una RTX 5060 portatile con 8 GB).
+`unitree_rl_mjlab` (inseguimento di velocita' su terreno piano). **Una policy gia' addestrata e' inclusa** in
+`unitree_rl_mjlab/policies/r1_velocity_lungo1/policy.onnx`; per rifare l'addestramento (circa 2 ore su una RTX 5060
+portatile con 8 GB) vedi [unitree_rl_mjlab/README.md](unitree_rl_mjlab/README.md), che spiega anche le versioni dei
+pacchetti e le correzioni necessarie.
 
 ```bash
-# 1) addestramento (ambiente di unitree_rl_mjlab, Python 3.11)
+# 1) (facoltativo) addestramento, ambiente di unitree_rl_mjlab, Python 3.11
 python scripts/train.py Unitree-R1-Flat --env.scene.num-envs=2048 \
   --agent.max-iterations=3000 --agent.logger=tensorboard
 # produce logs/rsl_rl/r1_velocity/<data>/policy.onnx (e un checkpoint model_*.pt ogni 100 iterazioni)
@@ -72,8 +75,9 @@ pip install onnxruntime
 
 # 3) simulatore in un terminale, controllore in un altro
 cd unitree_sdk2_python/example/r1/low_level
-python r1_velocity_policy_controller.py /percorso/policy.onnx --dry-run   # la rete gira ma non comanda i motori
-python r1_velocity_policy_controller.py /percorso/policy.onnx --vx 0.3    # il robot cammina
+POL=percorso/di/unitree-r1-experiments/unitree_rl_mjlab/policies/r1_velocity_lungo1/policy.onnx
+python r1_velocity_policy_controller.py $POL --dry-run   # la rete gira ma non comanda i motori
+python r1_velocity_policy_controller.py $POL --vx 0.3    # il robot cammina
 ```
 
 Il robot parte appeso alla elastic band: per camminare a terra spegnila con il tasto `9` nella finestra di MuJoCo
