@@ -614,7 +614,7 @@ Ingresso `obs` `[1, 83]` float32, uscita `actions` `[1, 24]`. Lettura con `onnxr
 ### 16.8 Cose non ancora verificate
 - Che i modelli fisici siano equivalenti (training: `r1.xml`; sim2sim: `R1_C++.xml`): massa, attrito, limiti di coppia possono differire. È ciò che il sim2sim mette alla prova.
 - Che l'IMU sia nello stesso punto nei due modelli (in `R1_C++.xml` il sito `imu` è sul pelvis; nel training non è stato controllato).
-- Che l'ONNX includa la normalizzazione degli ingressi (probabile, non confermato).
+- ~~Che l'ONNX includa la normalizzazione degli ingressi (probabile, non confermato).~~ **Verificato in sezione 25**: sì, i primi due nodi sono `Sub` e `Div`.
 - Come parte il robot in `unitree_mujoco`: con la banda elastica attiva (`ENABLE_ELASTIC_BAND=True`) resta appeso. Tasti della banda nella finestra MuJoCo: `7` accorcia, `8` allunga, `9` attiva/disattiva.
 
 ---
@@ -812,6 +812,7 @@ Verificato anche che `./sync.sh -n` non nomina nulla di `rl_mjlab`: non tocca la
 | 20 | Domande concettuali: cosa c'è nell'ONNX (schema del flusso), VLA, motion imitation da CSV, tassonomia RL / IL / ibridi | 20 |
 | 21 | A1: lettura delle ricompense di `Unitree-R1-Flat`; mappa dei prossimi passi | 21, 22 |
 | 22 | PPO, `play.py`, `agent.yaml`; file di contesto `AGENTS.md` nel repo | 23 |
+| 23 | A4: come è organizzato un task mjlab (scena, simulazione, manager, tre momenti) | 24 |
 
 Strumenti e ambienti coinvolti: Windows 11 + WSL2 Ubuntu; due ambienti Python separati
 (`unitree_rl_mjlab/.venv`: training, `mujoco 3.5.0`, `warp-lang 1.12.0`, PyTorch con GPU;
@@ -860,6 +861,17 @@ Strumenti e ambienti coinvolti: Windows 11 + WSL2 Ubuntu; due ambienti Python se
 | **Divergenza KL** | Misura di quanto è cambiata la distribuzione delle azioni; PPO adatta il learning rate per tenerla vicino a `desired_kl 0,01`. |
 | **Entropia (bonus)** | Premio alla casualità della policy (`entropy_coef 0,01`) per non convergere troppo presto. |
 | **`agent.yaml` / `env.yaml`** | Registrazione dei parametri di un run, scritta da `scripts/train.py`; non sono file di ingresso. |
+| **Manager / termine (term)** | In mjlab ogni aspetto dell'ambiente (osservazioni, azioni, comandi, eventi, ricompense, terminazioni, curriculum, metriche) è gestito da un *manager* che legge un dizionario `nome -> TermCfg(func, params, ...)` e chiama le funzioni a ogni passo. |
+| **Registro dei task** | `register_mjlab_task(task_id, env_cfg, play_env_cfg, rl_cfg, runner_cls)`: associa il nome di un task ai suoi pezzi; `train.py` e `play.py` lo cercano per nome. |
+| **Evento (startup / reset / interval)** | Azione eseguita una volta all'avvio (randomizzazioni), a ogni reset (posa iniziale) o a intervalli (spinte). |
+| **Domain randomization** | Variare a caso attrito, baricentro, bias dei sensori e spinte in training per rendere la policy robusta a ciò che il simulatore non conosce. |
+| **Curriculum** | Cambiare la difficoltà durante il training (qui: gli intervalli dei comandi di velocità). |
+| **Actor-critic asimmetrico** | Il critic riceve informazioni extra non misurabili sul robot reale (velocità lineare, forze di contatto); l'actor solo i sensori reali. |
+| **Scena (Scene)** | Contenitore di tutto ciò che esiste fisicamente nel mondo simulato: terreno, entità (il robot) e sensori, in `num_envs` ambienti paralleli. Classe `Scene` di mjlab, configurata da `SceneCfg`. |
+| **Entità (Entity)** | Un oggetto della scena descritto da un modello MuJoCo, attuatori, posa iniziale e collisioni (qui: `robot`; anche il terreno è un'entità). |
+| **Rumore delle osservazioni (corruption)** | Disturbo casuale sommato alle osservazioni dell'actor in training (non al critic): gravità ±0,05, velocità angolare ±0,2, posizione giunti ±0,01, velocità giunti ±1,5 (sezione 27.2). |
+| **Encoder bias** | Errore costante, diverso per ogni ambiente e giunto (±0,015 rad), che simula una taratura imperfetta dei sensori di posizione (sezione 27.3). |
+| **Push (spinta)** | Evento `push_robot`: ogni 5-6 s si somma alla velocità della base un impulso casuale (fino a 0,5 m/s in orizzontale) per insegnare a recuperare l'equilibrio (sezione 27.3). |
 
 ---
 
@@ -1097,9 +1109,9 @@ battere le mani. Un task di applauso dovrebbe cambiare o disattivare questi term
 | ID | Tema | Stato | Note |
 |---|---|---|---|
 | A1 | Leggere le ricompense di `Unitree-R1-Flat` | **fatto** (sezione 21) | |
-| A2 | Aprire l'ONNX: la normalizzazione delle osservazioni è incorporata? | da fare | oggi solo inferenza; `obs_normalization: true` in `agent.yaml` |
-| A3 | Randomizzazione del dominio, eventi (`push_robot`, attrito, massa), osservazioni con rumore | da fare | si legge in `velocity_env_cfg.py` (eventi, osservazioni) |
-| A4 | Struttura di un task mjlab (scena, osservazioni, azioni, comandi, terminazioni) | da fare | prerequisito del task custom |
+| A2 | Aprire l'ONNX: la normalizzazione delle osservazioni è incorporata? | **fatto** (sezione 25) | sì: `Sub` e `Div` come primi nodi; `projected_gravity` molto sensibile (divisore ~0,06) |
+| A3 | Randomizzazione del dominio, eventi (`push_robot`, attrito, massa), osservazioni con rumore | **fatto** (sezione 27) | massa, PD, ritardi **non** sono randomizzati (27.4) |
+| A4 | Struttura di un task mjlab (scena, osservazioni, azioni, comandi, terminazioni) | **fatto** (sezione 24, ad alto livello) | restano da leggere l'interno dei manager e i task Tracking |
 | B1 | Altri comandi: zero, `--vx 0.6`, `--vx -0.3`, `--wz 0.5`, `--vy 0.3` | da fare | restare dentro i limiti del curriculum (21.7) |
 | B2 | Misurare la velocità reale (posizione del bacino da MuJoCo) | da fare | `LowState` non ha la posizione nel mondo |
 | B3 | Spinte e robustezza | da fare | |
@@ -1141,7 +1153,7 @@ le azioni che hanno portato a punteggi alti (*policy gradient*). PPO ne è una v
 5. **Perdita totale** = surrogato con clipping (actor) + errore del critic (`value_loss_coef: 1,0`) + bonus di entropia (`entropy_coef: 0,01`, evita di convergere troppo presto);
    gradiente limitato a `max_grad_norm: 1,0`.
 6. **Normalizzazione delle osservazioni:** `obs_normalization: true` per actor e critic. Il controllore passa all'ONNX le osservazioni **grezze** e il robot cammina: indizio che la
-   normalizzazione sia già dentro l'ONNX, **non verificato** (voce A2 della mappa).
+   normalizzazione sia già dentro l'ONNX, **poi verificato** nella sezione 25 (voce A2): è dentro.
 7. **Limiti:** poco efficiente nei dati (on-policy, rimediato dalla simulazione parallela); sensibile alla scrittura delle ricompense (*reward hacking*); non adatto a poche esperienze reali
    (da qui simulazione, sim2sim, sim2real).
 
@@ -1172,3 +1184,495 @@ niente curriculum, e per l'R1 piatto i comandi `wz` limitati a ±0,5. Quindi il 
 ### 23.4 Aggiornamento della mappa
 La voce "doc" della sezione 22 (portare nella guida PPO, `play.py`, `agent.yaml`) è **fatta** con questa sezione. Nuova regola di lavoro (2026-11-03): la guida si aggiorna automaticamente a ogni cosa
 imparata, e il file di contesto `~/unitree-r1-experiments/AGENTS.md` raccoglie stato, regole e mappa per chi riparte da zero.
+
+---
+
+## 24. Come è organizzato un task mjlab (voce A4 della mappa)
+
+Domanda dell'utente (2026-11-04): capire in modo ordinato come è fatto un task mjlab, ad alto livello e con il grado di interazione tra le parti; per esempio: cosa si intende per
+"scena", dove e da chi viene definita, quando entra in gioco. A1 (ricompense), A2 (ONNX) e A3 (randomizzazione) sono **approfondimenti** di parti di questo quadro.
+Questa sezione **sostituisce** la prima versione della 24, giudicata disordinata dall'utente.
+
+**Cosa è stato letto (verificato):** `mjlab/scene/scene.py` (intero), `mjlab/envs/manager_based_rl_env.py` (costruzione, `load_managers`, `step`, `reset`), e nel repo
+`velocity_env_cfg.py`, `config/r1/{__init__,env_cfgs,rl_cfg}.py`, `assets/robots/unitree_r1/r1_constants.py` (struttura), `scripts/train.py`.
+**Non letto:** il codice interno dei singoli manager, `entity.py`, `sim.py`. Le affermazioni che vi si appoggiano sono segnate come inferenze.
+
+### 24.1 L'idea in una frase
+Un task **non è codice che gira**: è una **ricetta** (un oggetto di configurazione, `ManagerBasedRlEnvCfg`) che il motore generico di mjlab (`ManagerBasedRlEnv`) legge per costruire
+un ambiente di addestramento. La ricetta ha due parti, più l'algoritmo che sta fuori dall'ambiente:
+
+```
+TASK  (es. "Unitree-R1-Flat")
+├── A. IL MONDO FISICO                   "cosa esiste e come si simula"
+│     ├── scena (scene)                  terreno + robot + sensori, replicati in N ambienti paralleli
+│     └── simulazione (sim)              passo di fisica, solver, decimation, durata dell'episodio
+│
+├── B. LE REGOLE DEL GIOCO (i "manager") "cosa vede, cosa può fare, come viene giudicato"
+│     ├── osservazioni    cosa vede la policy
+│     ├── azioni          come l'uscita della rete diventa movimento
+│     ├── comandi         l'obiettivo che gli viene dato (la velocità richiesta)
+│     ├── eventi          interventi sul mondo: reset, spinte, randomizzazioni
+│     ├── ricompense      il punteggio
+│     ├── terminazioni    quando finisce un episodio
+│     ├── curriculum      come cambia la difficoltà nel tempo
+│     └── metriche        numeri da registrare nei log (non influenzano l'addestramento)
+│
+└── (fuori dall'ambiente) PPO: reti, iperparametri, runner  -> rl_cfg.py, runner.py
+```
+**Regola pratica:** la parte A è fisica ("il palcoscenico"), la parte B sono le regole di un gioco che si svolge su quel palcoscenico. Cambiare cosa impara il robot di solito
+significa cambiare la parte B senza toccare la A.
+
+### 24.2 La scena (parte A)
+**Cosa è.** La scena è il **contenitore di tutto ciò che esiste fisicamente nel mondo simulato**. In mjlab è la classe `Scene`, configurata da un oggetto `SceneCfg` con questi campi
+(letti in `scene.py`): `num_envs` (ambienti paralleli), `env_spacing` (distanza tra gli ambienti, 2 m di default), `terrain`, `entities`, `sensors`, `extent`.
+
+**Cosa contiene** nel task `Unitree-R1-Flat`:
+
+| Elemento | Cosa è | Chi lo definisce |
+|---|---|---|
+| **Terreno** | il suolo (qui un piano; nel task "Rough" un terreno generato) | `velocity_env_cfg.py` lo imposta "generator"; `r1/env_cfgs.py` nella versione *flat* lo cambia in `plane` |
+| **Entità `robot`** | il robot: modello fisico, motori, posa iniziale, collisioni | aggiunta da `r1/env_cfgs.py` (`cfg.scene.entities = {"robot": get_r1_robot_cfg()}`); descritta in `assets/robots/unitree_r1/` (`r1_constants.py` + `xmls/r1.xml`) |
+| **Sensori** | `terrain_scan` (raggi sul terreno, tolto nel flat); `feet_ground_contact` e `self_collision` (contatti); i sensori già nell'XML (IMU: `robot/imu_ang_vel`, ecc.) | `velocity_env_cfg.py` (terrain_scan), `r1/env_cfgs.py` (contatti), `r1.xml` (IMU) |
+
+**L'entità `robot`** si descrive in `r1_constants.py` con: il file `r1.xml`; gli **attuatori** (motori con controllo di posizione PD: gambe 100/2/60, caviglie 40/2/50, vita 100/2/60,
+braccia 40/2/60, polsi 20/1/33 come rigidezza/smorzamento/coppia massima); la posa iniziale (`HOME_KEYFRAME`); le collisioni. Dagli attuatori si calcola `R1_ACTION_SCALE = 0,25 × effort / stiffness`
+(0,15 gambe, 0,3125 caviglie, 0,375 braccia, 0,4125 polsi): sono gli stessi valori che il nostro controllore legge dai metadati dell'ONNX.
+
+**Chi la costruisce.** Non il repo Unitree, ma **mjlab**: il repo fornisce *i dati* (il `SceneCfg`, l'XML, gli attuatori), mjlab fornisce *il codice* (`Scene`).
+
+**Quando entra in gioco** (tre momenti):
+1. **All'import** (avvio di `train.py`): esiste solo la **descrizione** (`SceneCfg`). Viene creata in `velocity_env_cfg.py` e poi modificata da `r1/env_cfgs.py`.
+2. **Alla costruzione dell'ambiente** (`ManagerBasedRlEnv.__init__`, verificato): `Scene(cfg)` parte da un `scene.xml` di base di mjlab e vi **attacca** terreno, robot (con prefisso `robot/`) e sensori;
+   `scene.compile()` produce **un solo modello MuJoCo**; `Simulation` lo carica sulla GPU replicato `num_envs` volte (2048); `scene.initialize()` collega ogni entità e sensore ai dati della GPU.
+3. **A ogni passo e a ogni reset:** la scena è il **punto di contatto tra i manager e la fisica**: a ogni passo fisico si chiamano `scene.write_data_to_sim()`, `sim.step()`, `scene.update(dt)`;
+   ai reset `scene.reset(env_ids)`. Ricompense, osservazioni ed eventi leggono lo stato del robot con `env.scene["robot"]` (visto in `rewards.py`: `asset = env.scene[asset_cfg.name]`).
+
+### 24.3 La simulazione e il tempo (parte A)
+Nel blocco `sim` e nei campi vicini: `timestep = 0,005 s` (200 Hz, passo di fisica), parametri del solver e limiti sui contatti, `decimation = 4`, `episode_length_s = 20`.
+Ne derivano: un **passo della policy** dura `0,005 × 4 = 0,02 s` (**50 Hz**) e un episodio è al massimo di **1000 passi**. Sono gli stessi numeri che il controllore sim2sim deve rispettare
+(`CONTROL_DT = 0.005`, `POLICY_EVERY = 4`).
+
+### 24.4 I manager (parte B)
+Un **manager** è un componente che gestisce un aspetto del gioco. Nella configurazione ogni manager è un **dizionario `nome → termine`**, e ogni termine è `(funzione, parametri, peso o rumore)`.
+Aggiungere un comportamento = aggiungere un termine.
+
+| Manager | Domanda a cui risponde | Termini nel task velocità | Funzioni in |
+|---|---|---|---|
+| **Osservazioni** | Cosa vede la rete? | gruppo *actor* (7 termini, 83 numeri) e gruppo *critic* (con informazioni extra) | `mdp/observations.py` e mjlab |
+| **Azioni** | Come diventa movimento? | `joint_pos`: `target = default + azione × scala` | mjlab (`JointPositionActionCfg`) |
+| **Comandi** | Qual è l'obiettivo? | `twist` (vx, vy, wz), nuovo ogni 3-8 s | `mdp/velocity_command.py` |
+| **Eventi** | Cosa cambia il mondo dall'esterno? | reset, spinte, randomizzazioni | mjlab |
+| **Ricompense** | Quanto è andata bene? | 17 termini | `mdp/rewards.py` |
+| **Terminazioni** | Quando finisce? | `time_out` (20 s), `fell_over` (> 70°) | `mdp/terminations.py` |
+| **Curriculum** | Come cresce la difficoltà? | `command_vel`; `terrain_levels` (tolto nel flat) | `mdp/curriculums.py` |
+| **Metriche** | Cosa registro? | `mean_action_acc` | `mdp` |
+
+**Come interagiscono.** I manager **non si chiamano tra loro**: li chiama l'ambiente (`ManagerBasedRlEnv`) in un ordine fisso e comunicano tramite lo **stato condiviso**:
+la **scena** (stato fisico) e il **comando corrente** (`env.command_manager.get_command("twist")`, letto sia dalle osservazioni sia dalle ricompense, come si vede in `rewards.py`).
+Esempio: il comando `vx = 0,3` è un'osservazione (la rete lo vede) e la ricompensa `track_linear_velocity` lo confronta con la velocità reale del busto.
+
+**Ordine di costruzione** (verificato, `load_managers`, "Order is important"): eventi → comandi → azioni → osservazioni → terminazioni → ricompense → curriculum → metriche; poi gli eventi di tipo *startup* una sola volta.
+L'ordine conta perché, ad esempio, le osservazioni citano i comandi.
+
+**Un passo dell'ambiente** (verificato, `step()`), tra due decisioni della policy:
+```
+policy -> azione (24 numeri)
+  1. Azioni        process_action: l'azione diventa target dei giunti
+  2. ripeti 4 volte (decimation):  Azioni.apply -> scena.write_data_to_sim -> sim.step (fisica) -> scena.update
+  3. Terminazioni  qualcuno è caduto o è scaduto il tempo?
+  4. Ricompense    punteggio di questo passo
+  5. per i robot finiti, reset:  Curriculum -> sim.reset -> scena.reset -> Eventi "reset" -> reset dei manager
+  6. sim.forward   ricalcola le grandezze derivate
+  7. Comandi       eventuale nuovo comando
+  8. Eventi        quelli a intervalli (le spinte)
+  9. Osservazioni  costruisce il nuovo vettore da 83 numeri  ->  torna alla policy
+```
+
+### 24.5 Dove è definito cosa: tre strati
+```
+mjlab (libreria)         classi generiche: Scene, Simulation, i manager, ManagerBasedRlEnv(+Cfg)
+   ^ usate da
+velocity_env_cfg.py      ricetta COMUNE a tutti i robot (make_velocity_env_cfg), con segnaposto "# Set per-robot"
+   ^ riempita da
+r1/env_cfgs.py           ricetta dell'R1: aggiunge robot e sensori dei piedi, scala azioni, nomi dei corpi,
+                         tolleranze di `pose`; la versione "flat" mette il piano e toglie i sensori sul terreno
+   + funzioni:  mdp/*.py      + robot: assets/robots/unitree_r1/      + PPO: r1/rl_cfg.py
+r1/__init__.py           registra tutto sotto il nome "Unitree-R1-Flat" (e "Unitree-R1-Rough")
+```
+**Perché la ricetta comune:** gli stessi manager e gli stessi termini servono a Go2, G1, H1_2 e agli altri (`config/` ha `a2, as2, g1, g1_23dof, go2, h1_2, h2, r1`); ogni robot cambia solo ciò che lo riguarda.
+
+### 24.6 Tre momenti nella vita di un training
+| Momento | Cosa succede | File coinvolti |
+|---|---|---|
+| **1. Import** (avvio) | `train.py` fa `import src.tasks`; `config/r1/__init__.py` chiama `unitree_r1_flat_env_cfg()` → `make_velocity_env_cfg()` e registra il task; poi la riga di comando sovrascrive dei campi (`--env.scene.num-envs`, `--agent.max-iterations`, …) | `train.py`, `src/tasks/__init__.py`, `r1/__init__.py`, `velocity_env_cfg.py`, `r1/env_cfgs.py` |
+| **2. Costruzione** | `ManagerBasedRlEnv(cfg)`: scena → simulazione su GPU → manager → eventi *startup* (randomizzazioni una tantum) | mjlab (+ configurazioni) |
+| **3. Ciclo** | `runner.learn()`: per ogni iterazione, 24 chiamate a `step()` su 2048 robot, poi aggiornamento di PPO; ogni 100 iterazioni salva `model_*.pt` e `policy.onnx` | `rl_cfg.py`, `runner.py`, rsl-rl |
+
+La configurazione è quindi costruita **una sola volta, all'avvio**; non viene rieseguita a ogni passo.
+
+### 24.7 Non servono al training
+`deploy/` (controllore C++ per robot reale o simulazione C++, con il `deploy.yaml` dalla scala sbagliata), `simulate/` (simulatore C++), `doc/`, `assets/motions/` (CSV del G1 per i task Tracking),
+`scripts/play.py`, `csv_to_npz.py`, `visualize_terrain.py`, `list_envs.py`.
+
+### 24.8 Come A1, A2 e A3 si inseriscono in questo quadro
+| Voce | Parte del quadro | Cosa approfondisce |
+|---|---|---|
+| **A1** Ricompense | manager *Ricompense* | già letta in sezione 21; si riorganizza dentro questo quadro |
+| **A3** Randomizzazione | manager *Eventi* e rumore dentro *Osservazioni* | perché si varia attrito, baricentro, spinte, rumore dei sensori |
+| **A2** ONNX | *Osservazioni* (normalizzazione) e `runner.py` (export) | cosa c'è dentro il file `policy.onnx` |
+
+### 24.9 Verificato e non verificato
+**Verificato:** la struttura di `SceneCfg`/`Scene` e i tre momenti della scena; l'ordine di costruzione dei manager; la sequenza di `step()` e `_reset_idx`; la catena di registrazione; gli attuatori e la scala delle azioni dell'R1.
+**Inferenza:** che ogni manager chiami `funzione(env, **params)` per i suoi termini (visto con certezza solo nelle ricompense); il contenuto interno di `Entity` e `Simulation`.
+
+---
+
+## 25. A2: dentro l'ONNX, la normalizzazione delle osservazioni è incorporata (verificato)
+
+Data: 2026-11-05. Operazione di **sola lettura** su `~/unitree-r1-experiments/unitree_rl_mjlab/policies/r1_velocity_lungo1/policy.onnx`, con la libreria `onnx` dell'ambiente di training
+(`python -I script.py file.onnx`; gli script erano nello scratchpad, non nel repo).
+
+### 25.1 Che cosa significa "normalizzare"
+Le 83 osservazioni hanno scale molto diverse: la gravità proiettata sta tra −1 e 1 e varia di pochi centesimi, la velocità dei giunti arriva a diversi rad/s. Una rete impara meglio se ogni
+ingresso ha media circa 0 e dispersione circa 1. Durante il training `rsl-rl` tiene per ciascuno degli 83 numeri una **media** e una **deviazione standard** correnti (classe
+`EmpiricalNormalization`, file `rsl_rl/modules/normalization.py`) e dà alla rete `(x − media) / (std + eps)`, con `eps = 0,01` (riga 48 del file).
+
+### 25.2 Che cosa c'è nel grafo [verificato]
+- Ingresso `obs` `[1, 83]`, uscita `actions` `[1, 24]`, `opset 18`.
+- Operatori: `Sub` ×1, `Div` ×1, `Gemm` ×4 (le 4 matrici), `Elu` ×3. Totale 9 nodi.
+- I **primi due nodi** sono `/obs_normalizer/Sub` (sottrae `obs_normalizer._mean`, forma `[1, 83]`) e `/obs_normalizer/Div` (divide per `onnx::Div_24`, forma `[1, 83]`).
+  Subito dopo c'è il primo `Gemm` (`mlp.0`, 512×83). Poi la rete 512-256-128-24 con ELU.
+- Quindi **la normalizzazione è dentro l'ONNX**: al controllore vanno passate le osservazioni **grezze**, come fa già `r1_velocity_policy_controller.py`. Non va normalizzato nulla fuori.
+  Questo spiega perché il robot cammina con osservazioni non normalizzate: la normalizzazione la fa il file stesso.
+
+### 25.3 I numeri (media e divisore) [verificato]
+Il divisore salvato è un solo numero per ingresso; per coerenza con la riga 48 di `normalization.py` ci si aspetta che valga `std + 0,01` (l'esportazione lo ha già sommato: **inferenza**, non ho
+confrontato con la `_std` del checkpoint). Intervallo: 0,056 – 3,51.
+
+| Blocco | Indici | Media (tipica) | Divisore (tipico) | Lettura |
+|---|---|---|---|---|
+| `base_ang_vel` | 0-2 | circa 0 | 0,62 – 1,16 | rotazioni del busto di circa 1 rad/s |
+| `projected_gravity` | 3-5 | (−0,01; −0,002; **−0,994**) | **0,056 – 0,093** | molto piccolo: l'inclinazione del busto è amplificata di 10-18 volte |
+| `command` | 6-8 | (0,239; 0; 0,003) | 0,44; 0,29; 0,58 | media di `vx` > 0: nel training si chiede più spesso di andare avanti |
+| `phase` | 9-10 | circa 0 | 0,70 | come atteso per un seno/coseno (deviazione 0,707) |
+| `joint_pos` (meno la posa di default) | 11-34 | quasi 0 (gambe fino a ±0,1) | 0,07 – 0,19 | scostamenti dei giunti di pochi decimi di radiante |
+| `joint_vel` | 35-58 | quasi 0 | 1,5 – 3,5 | |
+| `actions` (passo precedente) | 59-82 | gambe: da −0,70 a +0,64 | 0,53 – 1,41 | le gambe hanno azioni medie diverse da zero: il passo ha uno schema fisso |
+
+### 25.4 Perché conta
+1. **Chiude un punto aperto** delle sezioni 16.8 e 23 (punto 6): ora è un fatto, non un'ipotesi.
+2. **`projected_gravity` è molto sensibile.** Il divisore ~0,06 significa che un'inclinazione del busto di 0,06 diventa "1 deviazione standard" per la rete. Se in sim2sim il quaternione dell'IMU
+   avesse un piccolo errore (assi o segno sbagliati, IMU in un punto diverso), la rete lo vedrebbe come un'inclinazione grande. È un'ottima ragione per il confronto `r1.xml` / `R1_C++.xml` (B5). **Nota (A3, sezione 27.5):** parte di quel divisore è dovuta al rumore di training sulla gravità.
+3. **Le medie raccontano il curriculum.** `command` ha media di `vx` 0,239: nei dati visti dalla rete si andava avanti più che indietro. Non è un rumore: spiega perché `--vx` negativo (B1) potrebbe andare peggio.
+4. **Se si riaddestra** (altra run, altri pesi) bisogna riesportare: media e divisore sono parte del file. Non si possono riusare con un'altra policy.
+5. **Per chi scrive un altro controllore** (C++ o altro): non normalizzare, altrimenti si normalizza due volte.
+
+### 25.5 Metadati (confermati, uguali a quanto già noto)
+`joint_names` (24), `joint_stiffness`, `joint_damping`, `default_joint_pos`, `action_scale` (0,15 / 0,312 / 0,375 / 0,412 a seconda del giunto), `observation_names`, `command_names = twist`,
+`run_path = local`. Confermano la sezione 16.5: la scala delle azioni reale è **per giunto**, non 0,25 per tutti come nel `deploy.yaml`.
+
+### 25.6 Verificato e non verificato
+**Verificato:** presenza e posizione di `Sub` e `Div` come primi nodi; forme `[1, 83]`; tutti i valori della tabella 25.3; i metadati.
+**Inferenza:** che il divisore sia `std + 0,01` (coerente con il codice di `rsl-rl`, non misurato sul checkpoint); l'interpretazione "più avanti che indietro" della media di `command`.
+**Non fatto:** confronto numerico tra l'uscita dell'ONNX e quella del checkpoint `.pt` sulle stesse osservazioni (servirebbe per confermare l'equivalenza completa dell'esportazione).
+
+---
+
+## 26. B2: misurare la velocità reale in sim2sim (script scritto; prima misura a `--vx 0.3` in 26.6)
+
+Data: 2026-11-05. Domanda aperta dalla sezione 17: *il robot va davvero alla velocità comandata?* Finora si era guardato il robot e il log del controllore, ma il `LowState` non contiene la
+posizione nel mondo. Serve una misura.
+
+### 26.1 Dove si trova la posizione [verificato leggendo il codice, non ancora a runtime]
+- `unitree_mujoco/simulate_python/unitree_sdk2py_bridge.py`, funzione `PublishHighState`: il bridge pubblica **già** sul topic `rt/sportmodestate` (tipo `SportModeState_` di `unitree_go`) la
+  `position[3]` e la `velocity[3]`, lette da `sensordata[dim_motor_sensor + 10 … + 15]`.
+- Nel modello `R1_C++.xml` i sensori, dopo i motori, sono: `imu_quat` (4), `imu_gyro` (3), `imu_acc` (3), poi `frame_pos` (3) e `frame_vel` (3) sul sito `imu`. Gli offset 10…15 corrispondono (controllo eseguito a posteriori in 26.8: confermato).
+- Sono quindi la posizione e la velocità lineare **del sito `imu`** (sul pelvis, non del baricentro), nel sistema del **mondo**. Non serve modificare il simulatore.
+- Conseguenza: per avere "velocità in avanti" bisogna ruotare la velocità del mondo nel sistema del robot usando lo yaw, ricavato dal quaternione dell'IMU nel `LowState`
+  (`v_avanti = cos(yaw)·vx + sin(yaw)·vy`, `v_laterale = −sin(yaw)·vx + cos(yaw)·vy`). È la stessa convenzione del comando `[vx, vy, wz]` della policy.
+
+### 26.2 Lo script `r1_measure_velocity.py`
+Posizione: `~/workspace/unitree_sdk2_python/example/r1/low_level/r1_measure_velocity.py` (nuovo; `sync.sh` lo copierà nel repo). Solo ascolto, nessun comando ai motori.
+Ogni secondo stampa posizione, `v_avanti`, `v_lat`, yaw e inclinazione del busto; alla fine un riassunto (media, mediana, deviazione standard, minimo e massimo; quota minima del pelvis;
+spostamento netto). Opzioni: `--skip` (secondi da scartare, default 5), `--duration` (default 20), `--rate` (default 20 campioni/s). Compilazione e import verificati; eseguito dall'utente a `--vx 0.3` (26.6).
+
+### 26.3 Protocollo di misura proposto (da eseguire a mano: serve il tasto 9 nella finestra MuJoCo)
+1. Terminale 1: simulatore (comando in sezione 17 / `AGENTS.md`). Terminale 2: controllore con il comando da provare, per esempio `--vx 0.3`.
+2. Nella finestra MuJoCo premere **9** (spegne la banda) appena finita la fase di alzata (3 s).
+3. Terminale 3 (ambiente di `unitree_sdk2_python`): `python -u r1_measure_velocity.py --skip 8 --duration 20`.
+4. Per ogni nuovo comando **riavviare il simulatore e il controllore** (un robot caduto o con la banda spenta falserebbe il confronto). Ordine consigliato: `--vx 0.3` (base per controllare lo strumento),
+   poi zero, `0.6`, `-0.3`, `--wz 0.5`, `--vy 0.3`.
+
+### 26.4 Come leggere il risultato (e cosa NON concluderne)
+- Confrontare `v_avanti` media con il comando. Una differenza è attesa e **non è per forza un errore**: la policy è addestrata a *inseguire* con una ricompensa (`track_linear_velocity`, sezione 21), non a
+  eseguire esattamente il numero.
+- La deviazione standard alta è normale: camminando a passi il bacino accelera e frena a ogni passo. Per questo conta la **media** su molti passi.
+- `z` minimo e `tilt` massimo dicono se il robot ha rischiato di cadere. Un `tilt` oltre 57° (1 rad) fa scattare lo smorzamento del controllore (sezione 17).
+- La riga "spostamento / orologio reale" è un controllo incrociato valido **solo se il simulatore gira in tempo reale** (il ciclo è `sleep` fino a 5 ms, ma può restare indietro se il PC è carico).
+  Se i due numeri divergono molto, fidarsi della velocità dal sensore e sospettare il tempo reale.
+- Una sola prova non è una statistica: la camminata dipende dalle condizioni iniziali. Per un numero affidabile ripetere almeno 3 volte.
+
+### 26.5 Verificato e non verificato
+**Verificato:** il topic e gli offset dei sensori (lettura del codice e del modello); lo script compila e importa i moduli.
+**Non verificato al momento della scrittura (poi in parte chiarito in 26.6):** unità e sistema di riferimento dei valori ricevuti; comportamento dello script con il simulatore acceso.
+
+### 26.6 Prima misura: `--vx 0.3` (eseguita dall'utente il 2026-11-05, una sola prova)
+Il robot è già in cammino a terra (banda spenta) quando parte la misura; script lanciato con `--skip 8 --duration 20`. L'output completo l'ha incollato l'utente; qui i valori del riassunto (395 campioni).
+
+| Grandezza | Valore misurato |
+|---|---|
+| Velocità in avanti | media **+0,290**, mediana +0,292, dev. std 0,024, min +0,222, max +0,350 m/s (comando: 0,3) |
+| Velocità laterale | media −0,007, dev. std 0,044 m/s (comando: 0) |
+| Quota del pelvis | media 0,733, minima 0,731 m |
+| Inclinazione del busto | media 0,9°, massima 1,7° |
+| Spostamento nella finestra | 5,06 m avanti, 0,24 m di lato |
+| Rotazione | yaw da +2,3° (t = 0) a +13,7° (t = 27 s); +7,5° nella finestra misurata (comando `wz` = 0) |
+
+**Lettura [dedotta dai numeri, non verificata altrove]:**
+- La media segue il comando: 0,290 contro 0,300 (circa il 97%). Il bacino non cade né si abbassa (z costante, inclinazione sotto 2°). Il robot avanza quasi alla velocità richiesta, quindi non è "lento". Resta aperta l'ipotesi che i passi siano più corti e più frequenti che in `play.py` (servirebbe la posizione dei piedi, che non abbiamo misurato).
+- Piccola deriva: il robot gira lentamente verso sinistra (circa 0,4-0,5°/s) e scivola di 0,24 m ogni 5 m. Con `wz` = 0 non è nulla di grave, ma la policy non corregge la direzione (non ha un riferimento di direzione: il comando è una velocità angolare, non un orientamento).
+- **Il controllo incrociato diverge**: spostamento / orologio reale = 0,254 m/s contro 0,290 m/s dal sensore, cioè il simulatore avrebbe girato a circa **87% del tempo reale** (inferenza: 5,06 m a 0,29 m/s sono 17,4 s di tempo simulato in 20,0 s di orologio). Gli intervalli di posizione tra una riga e l'altra (circa 0,255 m al secondo reale a fronte di una velocità vicina a 0,295) danno lo stesso rapporto. Coerente con la nota in 26.4: la velocità dal sensore (tempo simulato) è quella da usare; il valore da orologio no.
+- Una sola prova: nessuna stima della variabilità tra prove. La media su 20 s ha dev. std dei campioni 0,024, ma questo misura l'oscillazione del passo, non la ripetibilità.
+
+**Verificato in questa prova:** `rt/sportmodestate` fornisce posizione e velocità plausibili (unità metri e m/s, sistema coerente con lo spostamento); lo script funziona con il simulatore acceso; i valori di `v_avanti` e `v_lat` hanno il segno atteso (avanti positivo).
+**Non verificato:** che la velocità del sensore sia esatta (si confronta solo con lo spostamento per differenza di posizioni, e questo concorda con il sensore a meno del fattore tempo); il tempo reale del simulatore (non misurato direttamente, ricavato per differenza).
+
+### 26.7 Che cosa sono `rt/lowstate`, `rt/lowcmd` e `rt/sportmodestate`
+- **DDS** (*Data Distribution Service*): sistema di messaggistica *publish/subscribe* usato da Unitree. Un programma *pubblica* messaggi su un **topic** (un canale con un nome), altri *si iscrivono* e li ricevono. Nessun programma chiama direttamente un altro. Il dominio (qui `1`) e l'interfaccia di rete (qui `lo`, il loopback del PC) definiscono chi può "sentirsi".
+- `rt/lowstate` (tipo `LowState_`, famiglia `unitree_hg`): stato di basso livello del robot. Per ogni motore `q` (posizione), `dq` (velocità), `tau_est` (coppia stimata); più l'IMU (quaternione, giroscopio, accelerometro, rpy). Pubblicato dal bridge del simulatore a ogni passo fisico (periodo `mj_model.opt.timestep` = 0,005 s, cioè 200 Hz nominali). **È ciò che la policy legge** per costruire le 83 osservazioni.
+- `rt/lowcmd` (tipo `LowCmd_`): comandi ai motori (`q`, `dq`, `kp`, `kd`, `tau`) con CRC. Pubblicato dal nostro controllore, letto dal bridge che calcola `tau = tau_ff + kp(q_cmd − q) + kd(dq_cmd − dq)`.
+- `rt/sportmodestate` (tipo `SportModeState_`, famiglia `unitree_go`): sul robot reale è, per quanto so [conoscenza generale, non verificato], lo stato "ad alto livello" prodotto dal suo controllore di locomozione interno (posizione, velocità, assetto, ecc.). **Nel simulatore** il bridge riempie solo `position[3]` e `velocity[3]` (dai sensori `frame_pos` e `frame_vel`); gli altri campi restano ai valori di default. Lo usa solo il nostro script di misura: la policy non lo vede, e **sul robot reale i valori sarebbero stimati dal robot stesso** (non una misura esterna).
+- Il prefisso `rt/` sta presumibilmente per *real time* [conoscenza generale, non verificato].
+- Perché due messaggi diversi per posizione e angoli: il `LowState` contiene solo ciò che un robot reale sa misurare da solo (encoder e IMU); la posizione nel mondo non è misurabile dai sensori interni. Il simulatore invece la conosce esattamente.
+
+### 26.8 Controllo degli indici dei sensori (eseguito il 2026-11-05, a posteriori)
+Dopo la prima misura è stato verificato ciò che in 26.1 era solo dedotto. Si carica `scene.xml` con `mujoco` (ambiente di `unitree_sdk2_python`) e si leggono i sensori; nel bridge si legge `MOTOR_SENSOR_NUM`.
+- Bridge, riga 30: `MOTOR_SENSOR_NUM = 3`; riga 56: `dim_motor_sensor = 3 × nu`. Con `nu = 29` attuatori fa **87**. [verificato]
+- Modello: `nsensor = 92`, `nsensordata = 103`. Dopo i 87 numeri dei motori: `imu_quat` a 87 (offset 0, 4 numeri), `imu_gyro` a 91 (offset 4), `imu_acc` a 94 (offset 7), `frame_pos` a 97 (**offset 10**, 3 numeri),
+  `frame_vel` a 100 (**offset 13**, 3 numeri). Gli offset 10…12 e 13…15 usati da `PublishHighState` corrispondono a posizione e velocità lineare del sito `imu`. [verificato]
+- `reftype` di `frame_vel` = nessuno: nel modello non è specificato alcun corpo di riferimento. Che in questo caso MuJoCo usi il **sistema del mondo** è conoscenza generale della sua documentazione (non controllato lì),
+  ma è coerente con la misura (velocità e spostamento concordano a meno del fattore tempo, 26.6). [inferenza coerente con i dati]
+- Quindi il punto debole segnalato in 26.1 (gli indici assunti) è chiuso. Resta non verificato solo il sistema di riferimento di `framelinvel` letto dalla documentazione.
+
+### 26.9 Seconda misura: `--vx 0.7` (eseguita dall'utente il 2026-11-05, una sola prova)
+Riassunto incollato dall'utente (395 campioni, 19,9 s di orologio reale). Il comando 0,7 è **dentro** il primo intervallo del curriculum (`vx ∈ (−0,5, 1,0)`, sezione 21.7).
+
+| Grandezza | `--vx 0.3` (26.6) | `--vx 0.7` |
+|---|---|---|
+| Velocità in avanti, media | 0,290 (97% del comando) | **0,757 (108%)** |
+| mediana | 0,292 | 0,801 |
+| dev. std | 0,024 | **0,179** |
+| min / max | +0,222 / +0,350 | **−0,031** / +0,929 |
+| Velocità laterale, media / dev. std | −0,007 / 0,044 | +0,006 / 0,050 |
+| Quota pelvis z, media / min | 0,733 / 0,731 | 0,736 / 0,721 |
+| Inclinazione busto, media / max | 0,9° / 1,7° | 2,0° / 4,9° |
+| Spostamento (avanti / di lato) | 5,06 m / 0,24 m | 12,98 m / **−2,48 m** |
+| Rotazione netta nella finestra | +7,5° | **−24,9°** |
+| Spostamento / orologio reale | 0,254 m/s | 0,651 m/s |
+
+**Lettura [dedotta dai numeri]:**
+- La policy supera il comando (media 0,757 e mediana 0,801 contro 0,7). Non è un errore del sensore: il suo premio (`track_linear_velocity`) è un'esponenziale dell'errore di velocità, non una misura esatta, e a questa velocità ha un margine più largo.
+- **La velocità non è regolare**: dev. std sette volte più grande e minimo di −0,031 m/s significano che in un momento il robot si è quasi fermato, o ha fatto un passo indietro. Media (0,757) e mediana (0,801) divergono: c'è una coda di valori bassi. Non si capisce se sia un singolo episodio (inciampo e recupero) o un'oscillazione ripetuta: servirebbero le righe al secondo, non solo il riassunto. [aperto]
+- Il robot non è caduto (z minimo 0,721 m, inclinazione massima 4,9°, ben sotto il limite di 57° del controllore).
+- Deriva: −24,9° nella finestra (verso destra) e 2,48 m di scarto laterale su 13 m. A 0,3 la deriva era verso sinistra (+7,5°). Con due prove non si può parlare di un lato preferito.
+- Rapporto tra spostamento e orologio reale: 0,651 / 0,757 = 0,86, in linea con 0,254 / 0,290 = 0,88 del caso a 0,3. Due misure indipendenti danno lo stesso fattore, coerente con un simulatore a circa l'87% del tempo reale (sempre inferenza).
+
+**Non verificato:** la causa del rallentamento; se ripetendo la prova il minimo di velocità riappare; il comportamento oltre 0,7.
+
+---
+
+## 27. A3: rumore sulle osservazioni, eventi e randomizzazione del dominio (sola lettura, nessuna modifica)
+
+Data: 2026-11-05. File letti: `unitree_rl_mjlab/src/tasks/velocity/velocity_env_cfg.py` (righe 40-134 e 182-255), `config/r1/env_cfgs.py` (righe 60-160) e, in `mjlab` (`.venv/lib/python3.11/site-packages/mjlab`),
+`utils/noise/noise_cfg.py`, `envs/mdp/events.py` (`push_by_setting_velocity`) e `envs/mdp/dr/{geom,joint,body}.py`.
+
+### 27.1 Perché esiste
+Un simulatore è un modello approssimato del mondo. Una policy addestrata in un solo mondo perfetto impara a sfruttarne i dettagli (attrito esatto, sensori senza errore) e fallisce se questi cambiano. Per ridurre il rischio in training si
+rende il mondo **imperfetto e variabile di proposito**, con due strumenti: **rumore sulle osservazioni** (il robot "sente male") e **randomizzazione del dominio** (la fisica cambia da un robot all'altro). È la parte A3 della mappa.
+
+### 27.2 Rumore sulle osservazioni dell'actor [verificato]
+Il gruppo `actor` ha `enable_corruption=True`, il gruppo `critic` `False` (righe 127 e 133): **l'actor impara con sensori rumorosi, il critic vede i valori veri**. Il rumore è `Unoise` (uniforme, un valore a caso tra `n_min` e `n_max` per ogni numero e ogni passo);
+`apply` somma il rumore ai dati (operazione `add`: letta nel codice solo come ramo, valore di default della classe base non controllato).
+
+| Osservazione | Rumore (±) | Deviazione standard del rumore¹ | Divisore dell'ONNX (sezione 25.3) |
+|---|---|---|---|
+| `base_ang_vel` | 0,2 rad/s | 0,115 | 0,62 – 1,16 |
+| `projected_gravity` | 0,05 | 0,029 | **0,056 – 0,093** |
+| `command` | nessuno | – | 0,29 – 0,58 |
+| `phase` | nessuno | – | 0,70 |
+| `joint_pos` (meno la posa di default) | 0,01 rad | 0,006 | 0,07 – 0,19 |
+| `joint_vel` | **1,5 rad/s** | 0,87 | 1,5 – 3,5 |
+| `actions` (passo precedente) | nessuno | – | 0,53 – 1,41 |
+
+¹ Per un'uniforme tra −a e +a la deviazione standard è `a/√3`, cioè (larghezza totale)/√12: calcolata a mano.
+
+Altro dal file: il dizionario `actor_terms` contiene anche `height_scan` (rumore ±0,1), che **non** compare nelle 83 osservazioni dell'R1 piatto: nel `Flat` viene tolto (dove: non cercato).
+
+### 27.3 Eventi del task (6 termini, tutti nel dizionario `events`) [verificato]
+| Evento | Quando | Cosa fa |
+|---|---|---|
+| `reset_base` | a ogni reset | posa iniziale: x, y in ±0,5 m, z invariata, **yaw in ±3,14 rad** (qualunque direzione); nessuna velocità iniziale |
+| `reset_robot_joints` | a ogni reset | scostamento dei giunti `(−0,0, 0,0)`: i giunti partono **esattamente** dalla posa di default |
+| `push_robot` | ogni **5-6 s** | aggiunge alla velocità della base (nel mondo): x, y ±0,5 m/s; z ±0,4 m/s; roll e pitch ±0,52 rad/s; yaw ±0,78 rad/s |
+| `foot_friction` | una volta all'avvio (*startup*) | attrito dei piedi tra 0,3 e 1,6 (valore assoluto), **uguale per tutti i geom dei piedi** (`shared_random`) |
+| `encoder_bias` | startup | errore costante per giunto in ±0,015 rad (circa 0,86°), simula una taratura imperfetta degli encoder |
+| `base_com` | startup | sposta il baricentro del `torso_link` di ±0,05 m su ciascuno dei 3 assi (operazione `add`) |
+
+Note:
+- `push_by_setting_velocity` ha un nome ingannevole: il codice fa `vel_w += sample_uniform(...)`, quindi **somma** l'impulso alla velocità attuale (non la imposta).
+- Gli eventi *startup* si eseguono una sola volta, alla costruzione dell'ambiente (guida 24.6): ogni ambiente parallelo ha il **suo** attrito, il suo bias e il suo baricentro, che restano fissi per tutto il training. Con 2048 ambienti
+  la policy vede 2048 combinazioni, non una nuova combinazione a ogni episodio. [dedotto da `mode="startup"` e dalla sezione 24; il campionamento per ambiente non è stato letto in `_randomize_model_field`]
+- `encoder_bias` modifica `asset.data.encoder_bias` per ambiente; **dove** quel bias viene sommato (presumibilmente alle posizioni misurate dei giunti) non è stato letto.
+- Quali geom siano "piedi" dipende da `geom_names` calcolato in `env_cfgs.py` (righe prima della 60, non lette).
+
+### 27.4 Cosa NON è randomizzato [verificato dall'elenco degli eventi]
+Massa dei corpi, inerzie, guadagni `kp`/`kd`, limiti di coppia, attrito e smorzamento dei giunti, ritardi degli attuatori, ritardo delle osservazioni, pendenza del terreno. `mjlab` ha le funzioni per farlo (`dr/actuator.py`: `pd_gains`, `effort_limits`, `sync_actuator_delays`; `dr/body.py`: `body_mass`; `dr/joint.py`),
+ma il task di velocità dell'R1 non le usa. Quindi: **la policy non è stata addestrata a tollerare un ritardo di comunicazione, masse diverse o motori più deboli**. Questa lista è il primo posto dove guardare se in sim2sim o su un robot reale qualcosa va male.
+
+### 27.5 Che cosa ci dice sulle nostre osservazioni
+1. **Correzione parziale a A2.** In 25.4 avevo scritto che il divisore piccolo della gravità proiettata rende la rete molto sensibile. È vero, ma in parte il divisore è dovuto al **rumore di training** (±0,05 sulla gravità, deviazione standard 0,029, circa il 30-50% del divisore):
+   la rete ha imparato a lavorare con una gravità già "sporca" di una quantità simile. Questo **non** elimina il rischio di una IMU con assi sbagliati (un errore sistematico non è rumore a media zero), quindi B5 resta utile. [inferenza: vale se la normalizzazione è calcolata sulle osservazioni rumorose, non verificato]
+2. **`joint_vel` è molto rumorosa** (±1,5 rad/s, deviazione standard 0,87 contro un divisore di 1,5-3,5): la rete ha imparato a fidarsi poco di questo ingresso. In sim2sim il valore è invece **esatto** (nessun rumore aggiunto): è un ingresso più pulito di quelli visti in training, di solito non un problema. [ipotesi]
+3. **Spinte**: nel training la base riceve ogni 5-6 s un impulso fino a 0,5 m/s in orizzontale e 0,52 rad/s in rollio/beccheggio. Per un robot che cammina a 0,3-0,7 m/s sono perturbazioni dello stesso ordine di grandezza della velocità stessa. Questo spiega perché la policy è robusta in `play.py`/sim2sim, **ma non è stato provato nel nostro sim2sim** (voce B3).
+4. In `play.py` (modalità `play`) sono tolti **rumore dell'actor** e **spinte** (righe 147-148 di `env_cfgs.py`); restano invece attrito, bias degli encoder e baricentro (sono eventi startup). Il robot che si vede in `play.py` vive quindi in un mondo più facile di quello del training.
+5. Il controllore del sim2sim non aggiunge né rumore né spinte: ciò che vediamo è la policy in condizioni **migliori** di quelle di training, tranne gli elementi della sezione 27.4.
+
+### 27.6 Verificato e non verificato
+**Verificato (lettura del codice):** i valori di rumore, la distinzione actor/critic, i sei eventi con i loro intervalli, il fatto che `push_robot` somma la velocità, la lista di ciò che non è randomizzato.
+**Inferenze:** attrito, bias e baricentro fissi per ambiente (dall'etichetta *startup*); la relazione tra rumore e divisori; l'effetto di `joint_vel` rumorosa.
+**Non letto:** `_randomize_model_field` (come si campiona per ambiente), dove viene applicato `encoder_bias`, `geom_names` dei piedi, dove viene tolto `height_scan` nel `Flat`.
+**Non provato:** qualsiasi effetto di tali randomizzazioni sul comportamento in sim2sim.
+
+---
+
+## 28. Panoramica: NVIDIA GR00T, l'ecosistema di strumenti e quando si usano i VLA (spiegazione concettuale, 2026-11-10)
+
+Nessun comando eseguito nel progetto. Le informazioni su GR00T vengono da **ricerche web del 2026-11-10** (fonti in 28.7); dove una cosa è conoscenza generale o le fonti si contraddicono è scritto. L'area cambia in fretta: i numeri di versione e di prestazioni vanno ricontrollati prima di citarli.
+
+### 28.1 Che cos'è "GR00T"
+"Isaac GR00T" è un **nome-ombrello** di NVIDIA, non un singolo programma. Indica una iniziativa di ricerca e una piattaforma per i robot umanoidi di uso generale, che comprende **modelli**, **strumenti per generare dati** e **strumenti per addestrare e simulare**.
+Il pezzo più noto è la famiglia di modelli **GR00T N1.x**: modelli VLA (*vision-language-action*: immagini + linguaggio + stato del robot → azioni) aperti, per umanoidi e bracci. Versioni: N1 (marzo 2025, paper arXiv 2503.14734), N1.5, N1.6, **N1.7** (la più recente trovata; stato "General Availability" per il README di GitHub, "Early Access" per il blog su Hugging Face e per la pagina dei rilasci: **le fonti non concordano**).
+
+### 28.2 Come è fatto un modello GR00T N1.7 [da fonti web]
+- 3 miliardi di parametri. Due blocchi, ispirati al "pensiero lento e veloce" (*System 2 / System 1*):
+  - **System 2 = VLM** (qui `Cosmos-Reason2-2B`, architettura Qwen3-VL): guarda le immagini e legge l'istruzione, capisce il compito.
+  - **System 1 = action head**: un *diffusion transformer* (flow matching) che trasforma l'uscita del VLM e lo stato del robot in una sequenza di **azioni continue**. Numero di strati: **16** secondo il README di GitHub, **32** secondo il blog (contraddizione tra fonti, non risolta).
+- Ingressi: immagini, linguaggio, stato del robot. Uscite: azioni continue (N1.7: dimensione fino a 132, orizzonte di 40 passi).
+- Frequenza di esecuzione dichiarata nel README: circa **40 Hz** su una GPU server Blackwell e circa **28 Hz** su Jetson AGX Thor (con TensorRT, su un benchmark chiamato LIBERO: sono cifre del produttore, non verificate da noi).
+- Dati di pre-addestramento: robot teleoperati più **circa 20.000 ore di video umani in prima persona** (EgoScale, N1.7).
+- Per ogni nuovo robot si fa il **fine-tuning** con dimostrazioni (formato dati *LeRobot v2*), indicando un `--embodiment-tag` (per un robot nuovo `NEW_EMBODIMENT`). Si raccomandano 40 GB o più di VRAM per il fine-tuning, e circa 16 GB per l'inferenza (quest'ultima da una fonte di terze parti).
+- Licenza: codice Apache 2.0, pesi con la NVIDIA Open Model License (uso commerciale consentito, secondo le fonti; leggere la licenza ufficiale prima di usarlo).
+
+### 28.3 Gli strati dell'ecosistema e dove sta ciascun pezzo
+| Strato | Strumento | A cosa serve | Rapporto con il nostro progetto |
+|---|---|---|---|
+| **Fisica** | **MuJoCo / MuJoCo Warp** | motore fisico (Warp = versione parallela su GPU) | è ciò che usa `mjlab` (guida 3, 7) |
+| | **Newton** | motore fisico GPU aperto (Linux Foundation; Disney Research, Google DeepMind, NVIDIA). Versione 1.0 dichiarata a marzo 2026; ha MuJoCo Warp come uno dei suoi solver | non usato; lo stesso nucleo (MuJoCo Warp) lo usiamo già |
+| | **Isaac Sim** | simulatore completo con rendering realistico (base Omniverse), per validare e produrre immagini | non usato |
+| **Addestramento RL** | **Isaac Lab** | framework di robot learning su Isaac Sim/Newton (task, ricompense, ambienti paralleli). 3.0 in early access | `mjlab` è la sua controparte su MuJoCo Warp ("porta l'API di Isaac Lab su MuJoCo", guida 3): stesso schema task/manager |
+| **Dati** | **GR00T-Mimic / GR00T-Dreams**, **Cosmos** | moltiplicare i dati: da poche dimostrazioni a molte traiettorie sintetiche; Cosmos = modelli "del mondo" che generano video | non usati. I nomi dei componenti sono incoerenti tra le pagine NVIDIA |
+| **Controllo del corpo** | **GR00T-WholeBodyControl / GEAR-SONIC** | controllore di tutto il corpo per Unitree G1, addestrato a *inseguire movimenti* di riferimento (da VR, video, testo, o da un VLA) | è la **stessa categoria** della nostra policy: una rete RL a bassa latenza che fa stare in piedi e muovere il corpo |
+| **Cervello** | **GR00T N1.x (VLA)** | decide "cosa fare" da immagini e linguaggio | non usato: sta **sopra** il controllore |
+| **Hardware** | **Jetson Thor** | computer di bordo per eseguire i modelli | non usato |
+
+### 28.4 Dove si inserisce la nostra policy
+La nostra policy `Unitree-R1-Flat` è nello strato **"controllo del corpo"**: prende un comando semplice (`vx`, `vy`, `wz`) e produce i target dei 24 giunti a 50 Hz. Un VLA (strato "cervello") non sostituisce questo strato: gli sta sopra e gli dà obiettivi.
+Il confine esatto cambia da sistema a sistema. Esempio verificato dalle fonti: il README di GR00T elenca un `embodiment-tag` **`UNITREE_G1_SONIC`**, cioè un G1 il cui corpo è mosso dal controllore SONIC, pilotato dal VLA. Il resto è conoscenza generale: nei sistemi per umanoidi spesso il VLA produce soltanto obiettivi per braccia e mani (e magari una velocità di camminata), mentre le gambe restano a un controllore RL.
+
+### 28.5 Quando e perché si usano i VLA sui robot [conoscenza generale, salvo dove indicato]
+- **Si usano** quando il compito è definito da **linguaggio e immagini** e cambia da una volta all'altra: manipolazione ("prendi la tazza rossa"), operazioni a due mani, loco-manipolazione. Le fonti citano come esempi movimentazione, imballaggio, ispezione, assemblaggio di piccole parti; robot G1, un manipolatore bimanuale (YAM) e AGIBot Genie 1.
+- **Non si usano** per tenere l'equilibrio o per camminare: servono latenza bassa, ripetibilità e robustezza alle spinte, qualità che un controllore RL ottiene in simulazione con milioni di tentativi (come il nostro).
+- **Frequenze tipiche:** il VLA lavora a poche decine di Hz al massimo (28-40 Hz secondo il README), spesso meno e producendo "pezzi" di azioni (orizzonte di 40 passi); il controllore del corpo lavora a 50 Hz o più, e il loop di coppia dei motori a centinaia di Hz o più (sul nostro R1 in simulazione 200 Hz con `rt/lowcmd`, sezione 26.7). È una **gerarchia**: il livello alto è lento e decide, quello basso è veloce e stabilizza.
+- **Costo:** serve un fine-tuning per ogni nuovo robot con dimostrazioni (spesso teleoperate), GPU da decine di GB, e hardware di bordo adeguato per l'inferenza. Non è una scorciatoia per "far camminare" un robot nuovo.
+
+### 28.6 Che cosa significa per il nostro percorso
+1. Quello che abbiamo fatto (RL in simulazione, ONNX, sim2sim) è **lo strato basso**, lo stesso su cui oggi si basano anche i sistemi con VLA: si tratta di competenza che si riusa.
+2. L'R1 ha braccia che nel nostro task sono tenute vicino alla posa di default (la ricompensa `pose`, sezione 21): per pilotarle da un livello alto servirebbe un controllore diverso, per esempio il tracking di movimenti (voci B4 e C1 della mappa).
+3. Un "livello alto" minimo, anche senza VLA, è un programma che sceglie `vx`, `vy`, `wz` (voce C3): è il modo più economico per vedere il concetto di gerarchia nel nostro sistema.
+4. **Non è stato provato** nulla di GR00T N1.x sul nostro robot, e non sappiamo se un modello GR00T abbia un `embodiment` per l'R1 (l'unico umanoide Unitree citato dalle fonti è il G1).
+
+### 28.7 Fonti e limiti
+Fonti: <https://github.com/NVIDIA/Isaac-GR00T> (README, letta direttamente), <https://huggingface.co/blog/nvidia/gr00t-n1-7>, <https://nvlabs.github.io/GEAR-SONIC/>, paper SONIC <https://arxiv.org/html/2511.07820v2>, <https://developer.nvidia.com/project-gr00t>,
+pagina stampa su Newton e Linux Foundation (Linux Journal), articoli di stampa su Newton 1.0 e Isaac Lab 3.0.
+**Limiti:** le cifre di velocità di MuJoCo Warp/Newton (centinaia di volte) e di precisione di SONIC (99,2% su 123 sequenze) vengono da stampa che ripete i comunicati NVIDIA: non verificate. Le date di rilascio di N1.5/N1.6/N1.7 vengono da fonti non ufficiali e non concordano (una data è dubbia).
+Il numero di strati dell'action head (16 o 32) e lo stato di N1.7 (GA o Early Access) sono contraddizioni tra le fonti. Le informazioni sono di una ricerca web, non di una prova.
+
+---
+
+## 29. Acquisto di un Unitree R1 EDU per un cliente: cosa serve oltre al robot (ricerca web del 2026-11-19)
+
+Contesto nuovo: un **cliente ha ordinato un R1 EDU** e ha chiesto se servono altri componenti. Questa sezione registra la ricerca fatta per consigliarlo. Non c'è stata alcuna prova sul robot reale; i prezzi sono di rivenditori, non di Unitree.
+Fonti principali: pagina ufficiale <https://www.unitree.com/R1>; manuale utente dell'R1 del distributore tedesco MYBOTSHOP (PDF, 34 pagine, **letto in locale**), che riprende la documentazione Unitree; schede di rivenditori (Stokes Robotics, RoboStore, Weston Robot, Robotixmarket e altri).
+
+### 29.1 Che cosa è incluso in un R1 EDU [verificato: pagina Unitree e manuale]
+Robot, **una** batteria intelligente a sgancio rapido, caricabatterie, controller manuale (telecomando). Peso circa 29 kg con batteria, altezza 1230 mm, autonomia circa **1 ora**, garanzia 12 mesi per l'EDU (pagina Unitree). Solo l'EDU ha lo *sviluppo secondario* (SDK).
+Opzionali solo EDU: mano destra (**Dex3-1**, 3 dita, 7 gradi di libertà, 9 sensori, 12-58 V) e **modulo di calcolo** NVIDIA Jetson Orin (40-100 TOPS; nel manuale la "Professional Edition" ha un Orin NX con 16 GB, IP predefinito `192.168.123.164`, utente e password di default da cambiare).
+Il prezzo EDU sul sito Unitree è "Contact Sales".
+
+### 29.2 Le varianti EDU [fonti di rivenditori, concordano tra loro ma non sono ufficiali]
+| Sigla | Nome | Gradi di libertà | Calcolo | Mani |
+|---|---|---|---|---|
+| U1 | EDU Standard | 24 (alcune schede dicono 26) | 40 TOPS | no (predisposto) |
+| U2 | EDU Smart | 26 | 100 TOPS | no |
+| U3 / U4 | EDU Pro A / B | 38-40 | | Dex3-1 senza / con sensori tattili |
+| U5 / U6 | EDU Pro C / D | 38 | | BrainCo Revo 2, cinque dita, senza / con tattile |
+Le schede non concordano su prezzi e gradi di libertà. **La prima cosa da chiarire con il cliente è quale variante ha ordinato.**
+
+### 29.3 Sicurezza e controllo [verificato: manuale MYBOTSHOP]
+- All'accensione l'R1 **non mantiene l'equilibrio da solo** mentre passa alla postura in piedi: un operatore deve **sostenerlo per la maniglia posteriore sulle spalle** durante ogni avvio, finché non è confermata la modalità di controllo (tasti `R2+A`); mai lasciarlo prima.
+- **Arresto di emergenza:** tenere `L2+B` per più di 5 secondi: il robot va in *damping* (giunti morbidi) e si abbassa gradualmente a terra. Pulsante **STOP** integrato sul pannello superiore e **ingresso esterno** per l'arresto (connettore GH1.25, 3 pin: STOP, NC, GND; la logica elettrica non è spiegata).
+- Avvertenza per chi scrive controllo a basso livello: *"Test new control software with the R1 safely supported or in a clear, open area, keep the emergency stop within reach, and validate joint commands against the documented limits"*. I comandi a basso livello **bypassano le protezioni di equilibrio**.
+- Con la mano Dex3-1 attiva si raccomanda di **evitare comportamenti dinamici** (corsa, prove di equilibrio) e di controllare le autocollisioni mano-corpo (aumentare lo scostamento delle spalle).
+- Interfacce sul pannello superiore: USB 3.0 Type-C (collegamento al modulo di calcolo posteriore su EDU), uscite XT30 24 V/3 A e 36 V/5 A, Ethernet gigabit RJ45. Punti di fissaggio M4 sul petto: per usarli bisogna **forare e filettare** il pannello (con robot spento e batteria rimossa).
+- Sul robot reale il codice usa DDS **dominio 0** e il nome dell'interfaccia di rete (esempio del manuale: `ChannelFactoryInitialize(0, sys.argv[1])`); il nostro sim2sim usa dominio 1 e `lo` (sezione 7 di AGENTS).
+
+### 29.4 La struttura di sostegno (gantry) [fonti di rivenditori, in conflitto]
+- Esiste un **"R1 Protective Gantry" / "Debug Bracket"**, compatibile solo con R1: Stokes Robotics (SKU `UT-R1-GANTRY`) lo vende a **1.500 USD** e scrive "one set ships with every R1 EDU"; RoboStore invece lo elenca come **accessorio non incluso**. **Non si sa quale sia vero** per il nostro ordine.
+- Le schede non danno dimensioni, portata, modalità di attacco al robot. Per G1 e H1 esistono accessori analoghi (G1: circa 675-725 USD); per il G1 la documentazione Unitree richiede un sostegno prima dell'uso (da altri modelli, non verificato per R1).
+- Il manuale dell'R1 che ho letto **non descrive il gantry**: parla solo di sostegno a mano per la maniglia posteriore. Non so se il manuale ufficiale Unitree lo citi altrove.
+- È la controparte fisica della "banda elastica" del nostro simulatore (sezione 7).
+
+### 29.5 Altri elementi da valutare
+| Voce | Stato / prezzi indicativi (rivenditori) | Nota |
+|---|---|---|
+| Batteria di scorta | circa 900-960 EUR (Droon, Generation Robots con IVA), 999-1.285 USD (USA) | autonomia 1 h; tempo di ricarica **non trovato** (caricabatterie 5,5 A) |
+| Caricabatterie aggiuntivo | in vendita separatamente (Scan, altri) | prezzo non rilevato |
+| Mani Dex3-1 | 7.500-8.700 USD per mano (rivenditori; "per mano" non confermato) | bundle Pro A/B circa 30.900-32.900 USD |
+| Mani BrainCo Revo 2 | circa 7.000-8.700 USD | |
+| Modulo di calcolo Orin | incluso in U1 (40 TOPS) e U2 (100 TOPS) | per un VLA come GR00T N1.7 servirebbe più calcolo: fonti di terzi indicano almeno 16 GB di GPU per l'inferenza |
+| Valigia di trasporto | alcune schede la includono (RoboStore Basic, Global Drone HQ Smart) | da verificare |
+| Arresto di emergenza esterno | nessun accessorio trovato | richiedere lo schema elettrico a Unitree/distributore |
+| Rete | cavo Ethernet / PC Ubuntu | il robot ha RJ45 gigabit |
+
+### 29.6 Non trovato
+Marcatura **CE** e documentazione per l'UE (cercata, nessun risultato); procedure e dazi di importazione in Italia; tempo di ricarica; specifiche tecniche del gantry; manuale ufficiale Unitree (letta solo la copia del distributore tedesco). Distributore italiano citato da una sola fonte: 3Digital (da verificare).
+Prezzi: una recensione cita 10.500 USD per l'EDU sul negozio Unitree, altre schede 15.950 USD (U1) e 18.900 USD (U2). Non conciliati.
+
+---
+
+## 30. Prove della nostra policy sul robot reale: lacune note prima di provarle (2026-11-19)
+
+Il cliente con l'R1 EDU (sezione 29) intende provare sul robot reale policy come la nostra. Finora **tutto è stato provato solo in simulazione** (`play.py` e `unitree_mujoco`). Questa sezione elenca ciò che si sa e ciò che manca. Nessuna prova è stata eseguita.
+
+### 30.1 Cosa nel nostro controllore è pensato per il simulatore [verificato leggendo `r1_velocity_policy_controller.py`]
+- Dominio DDS e interfaccia sono scritti nel codice: `ChannelFactoryInitialize(1, "lo")` (riga 197). Sul robot reale il manuale (sezione 29.3) usa il dominio **0** e il nome dell'interfaccia di rete passato da riga di comando.
+- Il controllore **non imposta `mode_machine` né `mode_pr`** del `LowCmd` (nessuna occorrenza nel file); imposta `mode = 1` per motore e il CRC. Il simulatore ignora questi campi; il robot reale potrebbe richiederli (gli esempi `r1_low_level_example.py` ne tengono traccia). Non è stato verificato cosa richieda l'R1.
+- Protezione di caduta: se il busto si inclina oltre 1 rad smorza tutti i motori (`kp = 0`, `kd = 3`). Sul robot reale questo **lo fa cadere**: non sostituisce un sostegno fisico.
+- I 5 giunti che la policy non comanda (indici 14, 20, 21, 27, 28 del `LowCmd`, `EXTRA_JOINTS`) sono tenuti fermi: vale per il modello del simulatore (29 attuatori). Se sul robot reale gli indici o i giunti sono diversi (varianti con 24, 26 o 38-40 gradi di libertà, con o senza mani), vanno rivisti.
+
+### 30.2 Cosa il training NON copre [verificato in guida 27.4]
+Massa, inerzie, guadagni PD, limiti di coppia, **ritardi** di attuatori e osservazioni non sono randomizzati. Un robot reale ha ritardi di comunicazione e differenze di massa che il training non ha mai visto.
+
+### 30.3 Cosa non è stato fatto
+- B5: nessun confronto tra `r1.xml` (training) e `R1_C++.xml` (simulatore). Sul robot reale non si sa nemmeno se il modello Unitree coincide con quello del robot consegnato.
+- B3: nessuna prova di spinte in sim2sim.
+- Nessuna misura della **sensibilità a un ritardo** nel loop di controllo (si può provare in simulazione aggiungendo un ritardo artificiale al controllore).
+- Il manuale ufficiale Unitree dell'R1 non è stato letto: non si sa se serva disattivare il controllore di locomozione interno prima del controllo a basso livello (per altri robot Unitree sì; per l'R1 non verificato).
+- La policy è un solo training (un seme, 3000 iterazioni).
+
+### 30.4 Ordine prudente proposto per le prime prove (conoscenza generale di ingegneria, non verificata sull'R1)
+1. Leggere il manuale ufficiale e capire le modalità di controllo.
+2. Solo ascolto: leggere `rt/lowstate` senza comandare nulla, controllare nomi, ordine e segni dei giunti rispetto ai metadati dell'ONNX.
+3. Robot **sospeso con il gantry**, piedi da terra, guadagni ridotti: movimenti piccoli e lenti, arresto di emergenza a portata di mano.
+4. Posa in piedi con il peso parzialmente sul gantry; poi peso pieno con gantry lento.
+5. Solo allora comando di camminata, partendo da velocità basse (`--vx 0.1`) e per pochi secondi.

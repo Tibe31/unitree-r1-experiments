@@ -3,7 +3,7 @@
 > **Per chi legge (un agente o un LLM che riparte da zero):** questo file ti dice chi è l'utente, qual è l'obiettivo, come lavorare con lui,
 > cosa è stato fatto e verificato, cosa è ancora aperto e dove sta ogni cosa. Leggilo tutto prima di agire. La cronaca dettagliata
 > (comandi, errori, output) è in `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md`; questo file ne è l'indice operativo.
-> **Ultimo aggiornamento:** 2026-11-03. Aggiornalo quando cambia lo stato (vedi "Regole di lavoro").
+> **Ultimo aggiornamento:** 2026-11-19. Aggiornalo quando cambia lo stato (vedi "Regole di lavoro").
 
 ---
 
@@ -15,7 +15,7 @@
   proseguire con esperimenti (altri comandi, applauso/motion imitation, ecc.).
 - Usa la guida `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md` come materiale da dare a un altro LLM che scriverà un tutorial. Per questo conta che tutto sia riportato
   con i comandi esatti e con la distinzione **verificato / non verificato**.
-- Nessuna prova sul robot reale (e per ora non è nei piani).
+- Nessuna prova sul robot reale finora. **Dal 2026-11-19 un cliente ha ordinato un R1 EDU** e l'utente deve consigliarlo sugli accessori (guida 29): la voce C4 (rischi sul robot reale) diventa rilevante.
 
 ## 2. Regole di lavoro (preferenze dell'utente, da rispettare)
 
@@ -49,7 +49,7 @@
 
 | Cosa | Dove |
 |---|---|
-| **Guida cronologica** (sezioni 0–23, oltre 1100 righe) | `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md` (sotto git) |
+| **Guida cronologica** (sezioni 0–24, oltre 1100 righe) | `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md` (sotto git) |
 | **Questo file** | `~/unitree-r1-experiments/AGENTS.md` |
 | Repo personale (privato, GitHub `unitree-r1-experiments`) | `~/unitree-r1-experiments` |
 | Workspace con i cloni ufficiali | `~/workspace/{unitree_mujoco, unitree_sdk2_python, unitree_rl_mjlab}` |
@@ -109,6 +109,11 @@ Versioni dei cloni usati: `unitree_mujoco` `1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea
 - **`play.py`** (clone ufficiale `scripts/play.py`): fa vedere una policy nell'ambiente di training (mjlab), legge il checkpoint `.pt` (non l'ONNX), non è sim2sim. In `play` sono tolti
   rumore e spinte, quindi il training era più duro di ciò che si vede.
 
+- **Struttura di un task mjlab (guida 24).** Un task è una *ricetta* (config) letta dal motore generico di mjlab. Due parti: **A. mondo fisico** = scena (terreno + entità `robot` + sensori, in `num_envs`
+  ambienti paralleli; costruita da mjlab con i dati del repo) + simulazione (`timestep 0,005`, `decimation 4` → 50 Hz, episodio 20 s); **B. regole del gioco** = 8 manager (osservazioni, azioni, comandi,
+  eventi, ricompense, terminazioni, curriculum, metriche), ognuno un dizionario `nome → termine`. I manager non si chiamano tra loro: li chiama `ManagerBasedRlEnv` in ordine fisso e comunicano tramite
+  scena e comando corrente. Tre strati di configurazione: mjlab → `velocity_env_cfg.py` (comune) → `r1/env_cfgs.py` (R1), registrati in `r1/__init__.py`. Tre momenti: import, costruzione, ciclo.
+
 ## 7. Comandi essenziali
 
 ```bash
@@ -133,14 +138,13 @@ cd ~/unitree-r1-experiments && ./sync.sh -n    # anteprima; senza -n copia i fil
 
 ## 8. Verificato / non verificato
 
-**Verificato (provato nella sessione):** ambiente funzionante su GPU Blackwell; training completo; il robot cammina in `play.py`; il controllore passa `--dry-run`, regge appeso e **cammina
+**Verificato (provato nella sessione):** la normalizzazione delle osservazioni è **dentro l'ONNX** (nodi `Sub`/`Div`, guida 25: al controllore vanno le osservazioni grezze; `projected_gravity` ha divisore ~0,06, quindi è molto sensibile agli errori di IMU); ambiente funzionante su GPU Blackwell; training completo; il robot cammina in `play.py`; il controllore passa `--dry-run`, regge appeso e **cammina
 a terra in `unitree_mujoco` con `--vx 0.3`** (57 s senza cadute); il mapping dei giunti; il segno di `ProjectedGravity` (confermato con scipy); gli indici dei giunti extra.
 
 **Non verificato / aperto:**
-- velocità reale in avanti (il `LowState` non ha la posizione nel mondo; serve leggerla da MuJoCo);
+- valori numerici delle prove B2 diverse da `--vx 0.3` (l'utente dice che tornano, senza numeri) e ripetibilità tra prove; il tempo reale del simulatore (stimato ~87% dalla prima misura, non misurato direttamente);
 - se i passi sono più corti che in `play.py` (ipotesi: nessun termine premia la lunghezza del passo);
 - comportamento con altri comandi (`--vx 0.6`, negativi, `--vy`, `--wz`, comando zero) e con le spinte;
-- se la **normalizzazione delle osservazioni** (`obs_normalization: true`) è incorporata nell'ONNX (inferenza: sì, perché con osservazioni grezze il robot cammina);
 - equivalenza fisica tra `r1.xml` (mjlab) e `R1_C++.xml` (`unitree_mujoco`); posizione dell'IMU nel modello di training;
 - se `common_step_counter` conta un passo per `env.step` (determina se la seconda fase del curriculum è stata raggiunta);
 - se i task Tracking esistono anche per R1 (risultano solo per G1) e cosa fa `scripts/csv_to_npz.py`;
@@ -164,8 +168,8 @@ a terra in `unitree_mujoco` con `--vx 0.3`** (57 s senza cadute); il mapping dei
 
 ## 10. Come aggiornare la documentazione
 
-- **Guida `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md`:** numerazione 0–23. Sezione 18 = mappa dei passi, 19 = glossario, 20 = domande concettuali (seconda parte), 21 = lettura ricompense,
-  22 = mappa dei prossimi passi, 23 = PPO, `play.py`, `agent.yaml`. Il glossario resta prima della 20; aggiungi le nuove sezioni **in fondo** con numero successivo e aggiungi i termini nuovi come righe del glossario.
+- **Guida `~/unitree-r1-experiments/docs/guida_unitree_r1_rl.md`:** numerazione 0–24. Sezione 18 = mappa dei passi, 19 = glossario, 20 = domande concettuali (seconda parte), 21 = lettura ricompense,
+  22 = mappa dei prossimi passi, 23 = PPO, `play.py`, `agent.yaml`, 24 = come è organizzato un task mjlab (scena, simulazione, manager, tre momenti). Il glossario resta prima della 20; aggiungi le nuove sezioni **in fondo** con numero successivo e aggiungi i termini nuovi come righe del glossario.
   Procedura: scrivi il testo con lo strumento Write nello scratchpad, poi `tr -d '\r' < scratch >> guida`, per modifiche mirate usa uno script Python (`newline='\n'`).
   Controlla sempre `0` CR e il numero di righe.
 - **Questo file:** aggiorna la sezione 11–12 (prossimi passi/stato) e la data in cima quando cambia qualcosa; ricorda di non scrivere mai token, password o email.
@@ -176,24 +180,24 @@ a terra in `unitree_mujoco` con `--vx 0.3`** (57 s senza cadute); il mapping dei
 | ID | Tema | Stato |
 |---|---|---|
 | A1 | Leggere le ricompense di `Unitree-R1-Flat` | **fatto** (guida 21) |
-| A2 | Aprire l'ONNX: normalizzazione incorporata? | **prossimo consigliato** (breve, senza simulatore) |
-| A3 | Randomizzazione del dominio, eventi, rumore delle osservazioni | da fare |
-| A4 | Struttura di un task mjlab (prerequisito del task custom) | da fare |
-| B1 | Altri comandi di velocità (zero, `--vx 0.6`, `--vx -0.3`, `--wz 0.5`, `--vy 0.3`), restando nei limiti del curriculum | da fare |
-| B2 | Misurare la velocità reale (posizione del bacino da MuJoCo) | da fare |
+| A2 | Aprire l'ONNX: normalizzazione incorporata? | **fatto** (guida 25): sì, `Sub`+`Div` come primi nodi |
+| A3 | Randomizzazione del dominio, eventi, rumore delle osservazioni (approfondimento dei manager Eventi e Osservazioni) | **fatto** (guida 27): rumore sull'actor, 6 eventi; massa, PD e ritardi NON randomizzati |
+| A4 | Struttura di un task mjlab (prerequisito del task custom) | **fatto** a livello alto (guida 24); restano l'interno dei manager e i task Tracking |
+| B1 | Altri comandi di velocità (zero, `--vx 0.6`, `--vx -0.3`, `--wz 0.5`, `--vy 0.3`), restando nei limiti del curriculum | **chiuso dall'utente il 2026-11-10** ("test superati"): registrati `--vx 0.3` e `--vx 0.7` (guida 26.6, 26.9); gli altri provati senza numeri |
+| B2 | Misurare la velocità reale (posizione del bacino da MuJoCo) | **fatto** (guida 26.6): `--vx 0.3` → media 0,290 m/s misurata e registrata; le altre prove sono state eseguite dall'utente, che riferisce "tutto torna", ma **i valori non sono registrati** |
 | B3 | Spinte e robustezza | da fare |
 | B4 | Applauso ibrido (policy a comando zero + braccia da CSV) | da fare |
 | B5 | Confronto `r1.xml` e `R1_C++.xml` | da fare |
 | C1 | Task custom di motion imitation (applauso) — `scripts/csv_to_npz.py` esiste, task Tracking del G1 da leggere | da fare |
 | C2 | Terreni irregolari / gradini (task rough) | da fare |
 | C3 | Livello alto sopra la camminata (verso i VLA) | idea |
-| C4 | Robot reale: sola analisi dei rischi | idea |
+| C4 | Robot reale: analisi dei rischi e preparazione | **ora rilevante** (guida 30): il cliente proverà policy come la nostra sul suo R1 EDU; il controllore ha dominio `1`/`lo` fisso, non gestisce `mode_machine`, e il training non copre ritardi/massa/PD |
 | C5 | Più seed e training più lunghi | idea |
 | doc | Portare nella guida le spiegazioni su PPO, `play.py`, `agent.yaml` | **fatto** (guida 23) |
 
 ## 12. Stato attuale (aggiornare)
 
-- **Data:** 2026-11-03. Repo `main` allineato a `origin/main` (`0889328`). Nessuna modifica locale non committata nota all'ultima verifica (prima di creare questo file).
-- Guida: sezioni 0–23, 0 CR (la 23 contiene PPO, `play.py`, `agent.yaml`). La guida è in `docs/` e quindi sotto git (spostata il 2026-11-03).
-- Ultimo lavoro: A1 (ricompense). L'utente ha chiesto di aggiornare automaticamente la guida e di creare questo file di contesto.
-- Prossimo passo proposto all'utente: **A2** (aprire l'ONNX). In attesa di scelta dell'utente.
+- **Data:** 2026-11-19. Repo `main` allineato a `origin/main` (`0889328`). Nessuna modifica locale non committata nota all'ultima verifica (prima di creare questo file).
+- Guida: sezioni 0–30, 0 CR (la 23 contiene PPO, `play.py`, `agent.yaml`; la 24 la struttura di un task mjlab; la 25 l'esito di A2; la 26 lo script e il protocollo di B2 e le misure a 0,3 e 0,7; la 27 l'esito di A3; la 28 la panoramica su NVIDIA GR00T e i VLA; la 29 la ricerca sugli accessori da ordinare con un R1 EDU; la 30 le lacune prima di provare la policy sul robot reale). La guida è in `docs/` e quindi sotto git (spostata il 2026-11-03).
+- Ultimo lavoro (2026-11-19): ricerca sugli accessori di un R1 EDU (gantry, batteria di scorta, mani, calcolo, arresto di emergenza; guida 29): fonti in conflitto sul gantry (incluso o no), nessun risultato su CE. Prima (2026-11-10): panoramica concettuale su NVIDIA GR00T (modelli VLA N1.x, GEAR-SONIC, Isaac Sim/Lab, Newton, Cosmos) e su quando si usano i VLA, da ricerche web (guida 28; fonti in conflitto segnalate). Prima: A3 (guida 27, sola lettura): rumore sull'actor (gravità ±0,05, vel. giunti ±1,5), eventi (push ogni 5-6 s fino a 0,5 m/s, attrito 0,3-1,6, bias encoder ±0,015, baricentro ±0,05 m), **non** randomizzati massa/PD/ritardi. Misura `--vx 0.7` (26.9): media **0,757** (108% del comando), dev. std 0,179, minimo −0,031 (rallentamento improvviso, causa non nota), nessuna caduta. Prima: B2 (guida 26): script `r1_measure_velocity.py` + prima misura dell'utente a `--vx 0.3`: **media 0,290 m/s** (comando 0,3), dev. std 0,024, inclinazione max 1,7°, deriva laterale 0,24 m su 5 m, yaw +0,4-0,5°/s; spostamento/orologio reale 0,254 m/s → simulatore ~87% del tempo reale (inferenza). Spiegati `rt/lowstate`, `rt/lowcmd`, `rt/sportmodestate` (guida 26.7). Le altre prove (le prove vanno fatte dall'utente: serve il tasto 9). Prima: A2, ONNX aperto (guida 25). B1: l'utente dice di aver fatto prove, ma **gli esiti non sono registrati** (la tabella proposta era vuota). Prima: A4 (struttura di un task mjlab, guida 24), A1 (ricompense), `AGENTS.md`, guida spostata in `docs/`.
+- Prossimo passo: l'utente decide dopo la panoramica GR00T (guida 28). Candidati: **B3** (spinte), **B5** (confronto `r1.xml`/`R1_C++.xml`), **C3** (livello alto che sceglie `vx`/`vy`/`wz`, per vedere la gerarchia), **B4** (applauso ibrido). In sospeso: rallentamento a `--vx 0.7` (causa non nota).
