@@ -55,7 +55,7 @@ def smoothstep(x):
 
 
 class PolicyController:
-    def __init__(self, onnx_path, cmd, stand_time, dry_run):
+    def __init__(self, onnx_path, cmd, stand_time, dry_run, action_delay=0):
         self.session = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
         meta = self.session.get_modelmeta().custom_metadata_map
         self.joint_names = meta["joint_names"].split(",")
@@ -82,6 +82,9 @@ class PolicyController:
         self.last_action = np.zeros(self.n, dtype=np.float32)
         self.target_q = self.default_q.copy()
         self.fallen = False
+        self.action_delay = action_delay
+        # Coda di azioni: parte con action_delay azioni nulle, quindi l'azione calcolata viene applicata dopo action_delay passi
+        self.action_queue = [np.zeros(self.n, dtype=np.float32) for _ in range(action_delay)]
 
     def Init(self):
         self.pub = ChannelPublisher("rt/lowcmd", LowCmd_)
@@ -137,11 +140,14 @@ class PolicyController:
         self.phase = (self.phase + POLICY_EVERY * CONTROL_DT / GAIT_PERIOD) % 1.0
         obs = self.BuildObs(q, dq, quat, gyro, cmd)
         action = self.session.run(None, {"obs": obs})[0][0]
-        self.last_action = action.astype(np.float32)
+        self.last_action = action.astype(np.float32)   # la rete "crede" di aver inviato questa azione
+        # Ritardo artificiale: ai motori arriva l'azione calcolata action_delay passi fa (all'inizio: azione nulla)
+        self.action_queue.append(self.last_action)
+        applied = self.action_queue.pop(0)
         if self.dry_run:
             self.target_q = self.default_q.copy()     # la rete gira, ma il robot resta nella posa di default
         else:
-            self.target_q = self.default_q + action * self.scale
+            self.target_q = self.default_q + applied * self.scale
         return cmd, action
 
     def Step(self):
@@ -191,10 +197,15 @@ if __name__ == "__main__":
     parser.add_argument("--wz", type=float, default=0.0, help="velocita' di rotazione, rad/s (limiti -1.0..1.0)")
     parser.add_argument("--stand-time", type=float, default=3.0, help="secondi per andare dalla posa iniziale a quella di default")
     parser.add_argument("--dry-run", action="store_true", help="esegue la rete e stampa i valori, ma comanda solo la posa di default")
+    parser.add_argument("--action-delay", type=int, default=0, help="ritardo artificiale delle azioni, in passi della policy (1 passo = 20 ms)")
     args = parser.parse_args()
+    if args.action_delay < 0:
+        parser.error("--action-delay deve essere >= 0")
 
     input("Premi Invio per avviare (il simulatore deve essere gia' in esecuzione)...")
     ChannelFactoryInitialize(1, "lo")   # stesso dominio e interfaccia di config.py
-    ctrl = PolicyController(args.policy, (args.vx, args.vy, args.wz), args.stand_time, args.dry_run)
+    ctrl = PolicyController(args.policy, (args.vx, args.vy, args.wz), args.stand_time, args.dry_run, args.action_delay)
+    if args.action_delay:
+        print(f"Ritardo artificiale delle azioni: {args.action_delay} passi = {args.action_delay * POLICY_EVERY * CONTROL_DT * 1000:.0f} ms.")
     ctrl.Init()
     ctrl.Start()

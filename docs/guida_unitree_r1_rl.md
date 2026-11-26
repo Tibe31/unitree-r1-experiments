@@ -1666,7 +1666,7 @@ Massa, inerzie, guadagni PD, limiti di coppia, **ritardi** di attuatori e osserv
 ### 30.3 Cosa non è stato fatto
 - B5: nessun confronto tra `r1.xml` (training) e `R1_C++.xml` (simulatore). Sul robot reale non si sa nemmeno se il modello Unitree coincide con quello del robot consegnato.
 - B3: nessuna prova di spinte in sim2sim.
-- Nessuna misura della **sensibilità a un ritardo** nel loop di controllo (si può provare in simulazione aggiungendo un ritardo artificiale al controllore).
+- Sensibilità a un ritardo nel loop di controllo: **misurata in simulazione nella sezione 31** (cade tra 20 e 40 ms di ritardo aggiunto, una prova per valore); sul robot reale non misurata.
 - Il manuale ufficiale Unitree dell'R1 non è stato letto: non si sa se serva disattivare il controllore di locomozione interno prima del controllo a basso livello (per altri robot Unitree sì; per l'R1 non verificato).
 - La policy è un solo training (un seme, 3000 iterazioni).
 
@@ -1676,3 +1676,55 @@ Massa, inerzie, guadagni PD, limiti di coppia, **ritardi** di attuatori e osserv
 3. Robot **sospeso con il gantry**, piedi da terra, guadagni ridotti: movimenti piccoli e lenti, arresto di emergenza a portata di mano.
 4. Posa in piedi con il peso parzialmente sul gantry; poi peso pieno con gantry lento.
 5. Solo allora comando di camminata, partendo da velocità basse (`--vx 0.1`) e per pochi secondi.
+
+---
+
+## 31. Sensibilità della policy a un ritardo nel loop di controllo (prove del 2026-11-26)
+
+Scopo: sapere **quanto ritardo tra la decisione della rete e l'effetto sui motori la policy `lungo1` tollera**. Il training non randomizza i ritardi (sezione 27.4) e un robot reale ne ha sempre (calcolo, comunicazione DDS, lato robot, sensori). Le prove sono in simulazione (`unitree_mujoco`), con `--vx 0.3`. **Nessuna prova sul robot reale.**
+
+### 31.1 Come è fatto il ritardo artificiale [verificato leggendo il codice]
+In `r1_velocity_policy_controller.py` è stata aggiunta l'opzione `--action-delay N` (intero ≥ 0, default 0, in passi della policy; 1 passo = 20 ms a 50 Hz).
+- A ogni passo la rete calcola l'azione come prima. L'azione viene messa in una coda e ai motori arriva quella calcolata **N passi prima**. Nei primi N passi si applica un'azione nulla (posa di default).
+- Nelle osservazioni `last_action` resta l'azione **calcolata dalla rete**, non quella applicata ai motori: la rete "non sa" del ritardo. Questa è una scelta di modellazione; il training aveva `last_action` coerente con ciò che i motori eseguivano. L'effetto di questa scelta **non è stato provato** (vedi 31.4).
+- `--dry-run` resta valido (comanda comunque la posa di default).
+- La logica della coda è stata controllata a parte (con N=2: azioni calcolate 1..5 → applicate 0, 0, 1, 2, 3); la sintassi del file compila. Lo script non è stato avviato da me (il Python di sistema in WSL non ha numpy): lo ha eseguito l'utente nel `.venv` di `unitree_sdk2_python`.
+- Il ritardo si **somma** a quello che c'è già nel nostro loop (la pubblicazione ogni 5 ms su `rt/lowcmd` e il passaggio dal bridge): quel ritardo di base non è stato misurato.
+
+### 31.2 Risultati [dai log incollati dall'utente; una sola prova per valore]
+Comando di prova: `python -u r1_velocity_policy_controller.py ~/unitree-r1-experiments/unitree_rl_mjlab/policies/r1_velocity_lungo1/policy.onnx --vx 0.3 --action-delay N`.
+
+| N | Ritardo aggiunto | Esito | Dettagli dal log |
+|---|---|---|---|
+| 0 | 0 ms | **cammina**, 33 s osservati senza cadute | gravità z sempre −0,98…−1,00 |
+| 1 | 20 ms | **cammina**, 13 s osservati senza cadute | gravità z sempre −1,00; valori simili a N=0 |
+| 2 | 40 ms | **cade**, circa 2-3 s dopo l'avvio della policy | gravità z −0,96 a 1 s, −0,91 a 2 s, poi −0,53 |
+| 3 | 60 ms | **cade**, circa 3-4 s | gravità z −0,93 a 1 s, −0,94 a 3 s, poi −0,54 |
+| 6 | 120 ms | **cade**, circa 3-4 s | gravità z −0,95 a 3 s, poi −0,54 |
+
+Conclusione (limitata a queste prove): la soglia di caduta sta **tra 20 e 40 ms di ritardo aggiunto**, cioè tra 1 e 2 passi di controllo. Dai cinque punti non si vede un degrado graduale: o cammina o cade nei primi secondi.
+
+### 31.3 Come leggere il log [errore corretto durante le prove]
+- `|azione|max` è il massimo del valore assoluto delle 24 azioni della rete, `|q-default|max` il massimo scostamento di un giunto dalla posa di default (rad). Il log stampa **un solo istante al secondo**: non sono massimi veri della finestra.
+- Con N=0 il robot cammina bene e `|azione|max` arriva comunque a 2-4,35 nei primi secondi, con `|q-default|max` fino a 0,67. Quindi **azioni grandi non sono di per sé un segnale di instabilità**: una prima lettura in questo senso (su N=6, azione 4,78) era sbagliata. Il segnale utile è la **gravità z** (inclinazione del busto) e la caduta.
+- Dopo il transitorio il log si ripete con periodo di 3 righe: è un effetto di campionamento (passo 0,6 s, stampa ogni 1 s → 5 passi = 3 righe), non una proprietà della policy.
+- Il picco `|azione|max` = 5,88 a t=1 s con N=1 (e 6,26 con N=2, 5,36 con N=3) cade nel transitorio di avvio (rampa del comando): non distingue le prove.
+
+### 31.4 Limiti e controlli mancanti [non verificato]
+- **Una sola prova per ogni N.** Il simulatore ha eventi casuali. Non si sa se N=1 regga sempre né se N=2 cada sempre.
+- **Nessuna misura con `r1_measure_velocity.py`** per N=0 (in questa serie) e N=1: non ci sono velocità media, deviazione standard e inclinazione da confrontare. N=1 è stato visto solo per 13 s.
+- Il simulatore gira a circa l'87% del tempo reale (sezione 26): i millisecondi sono approssimati, il risultato più solido è in **passi di controllo**.
+- **Ritardo fisso**: non è stato provato il jitter (ritardo variabile) né la perdita di messaggi.
+- **Scelta su `last_action`** (31.1): se la fragilità dipendesse da questa scelta, risultati diversi si avrebbero alimentando la rete con l'azione effettivamente applicata. Non provato.
+- **Ipotesi non verificata sul meccanismo**: la rete corregge uno stato che nel frattempo è cambiato e la correzione arriva fuori tempo (instabilità tipica dei ritardi nei sistemi in retroazione). I numeri sono coerenti con questa lettura ma non la dimostrano.
+- Un solo training (un seme).
+
+### 31.5 Perché conta per il robot reale
+- La policy sembra **poco tollerante ai ritardi** (per ora: non regge 40 ms aggiunti). Il ritardo vero di un robot reale (e del suo stato già vecchio) **non è noto**; la prima misura utile sul robot è la latenza del loop (per esempio il tempo tra la scrittura su `rt/lowcmd` e il cambio visibile in `rt/lowstate`).
+- Il dove gira il controllore conta: un PC esterno via rete aggiunge ritardo e jitter, un computer di bordo (il Jetson dell'EDU) probabilmente meno. Per l'R1 non è verificato.
+- Proposte di ingegneria (**non provate**): riaddestrare con ritardi di azione e osservazione randomizzati; ridurre il ritardo del loop; ripetere questa prova a ogni nuova policy prima di portarla sul robot.
+
+### 31.6 Prossime prove consigliate
+1. N=1 e N=0 con `r1_measure_velocity.py --skip 8 --duration 20`, per confrontare velocità e inclinazione.
+2. N=2 ripetuto, per confermare che cade.
+3. (Opzionale) variante con `last_action` uguale all'azione applicata, per capire se la scelta di 31.1 conta.
