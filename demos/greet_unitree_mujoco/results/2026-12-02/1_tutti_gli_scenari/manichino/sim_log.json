@@ -1,0 +1,15 @@
+{
+ "scenario": "manichino",
+ "distance": 2.2,
+ "person_delay": 6.0,
+ "duration": 24.0,
+ "timestep": 0.005,
+ "gt_in_frame_rel": 7.82,
+ "arm_raised_rel": [],
+ "max_wrist_above_shoulder": 0.0,
+ "images_published": 291,
+ "sim_wall_s": 29.9,
+ "n_lowcmd": 5273,
+ "first_cmd_sim": 2.869999999999961,
+ "render_encode_ms_mediana": 100.8
+}

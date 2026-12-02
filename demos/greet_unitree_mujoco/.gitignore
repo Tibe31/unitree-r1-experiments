@@ -1,0 +1,6 @@
+# pesi dei modelli, immagini di persone vere e risultati con immagini: non vanno nel repo
+weights/
+assets/
+out*/
+__pycache__/
+.venv/

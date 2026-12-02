@@ -872,6 +872,8 @@ Strumenti e ambienti coinvolti: Windows 11 + WSL2 Ubuntu; due ambienti Python se
 | **Rumore delle osservazioni (corruption)** | Disturbo casuale sommato alle osservazioni dell'actor in training (non al critic): gravità ±0,05, velocità angolare ±0,2, posizione giunti ±0,01, velocità giunti ±1,5 (sezione 27.2). |
 | **Encoder bias** | Errore costante, diverso per ogni ambiente e giunto (±0,015 rad), che simula una taratura imperfetta dei sensori di posizione (sezione 27.3). |
 | **Push (spinta)** | Evento `push_robot`: ogni 5-6 s si somma alla velocità della base un impulso casuale (fino a 0,5 m/s in orizzontale) per insegnare a recuperare l'equilibrio (sezione 27.3). |
+| **IMU** | *Inertial Measurement Unit*: sensore sul corpo del robot con giroscopio (velocità di rotazione), accelerometro e, di solito, orientamento come quaternione. Dà alla policy `base_ang_vel` e `projected_gravity`, cioè gli unici segnali sull'inclinazione del busto. Nel modello `R1_C++.xml` il sito `imu` è sul pelvis. |
+| **Jetson Orin** | Modulo di calcolo NVIDIA (40-100 TOPS) presente in alcune varianti dell'R1 EDU; se sia incluso o opzionale e se ammetta il controllo a basso livello non è verificato (sezione 32.2). |
 
 ---
 
@@ -1728,3 +1730,50 @@ Conclusione (limitata a queste prove): la soglia di caduta sta **tra 20 e 40 ms 
 1. N=1 e N=0 con `r1_measure_velocity.py --skip 8 --duration 20`, per confrontare velocità e inclinazione.
 2. N=2 ripetuto, per confermare che cade.
 3. (Opzionale) variante con `last_action` uguale all'azione applicata, per capire se la scelta di 31.1 conta.
+
+---
+
+## 32. Camera, calcolo a bordo e applicazioni da proporre al cliente (ricerca web e ragionamento, 2026-11-27 / 2026-12-02)
+
+Contesto: il cliente con l'R1 EDU (sezioni 29-30) chiede se la telecamera si può aggiungere dopo e quali applicazioni si possono realizzare e verificare in laboratorio. **Nessuna prova sul robot reale.** Le informazioni sull'hardware vengono da schede di rivenditori (non dal manuale ufficiale Unitree) e da una ricerca web: dove le fonti non concordano è scritto.
+
+### 32.1 Camera e sensori della testa [fonti di rivenditori]
+- Le varianti Basic/EDU hanno una **camera binoculare con profondità** (scheda RBTX: campo visivo 146° orizzontale × 124° verticale; RGB 1280×1080 a 30 Hz, profondità 544×448 a 10 Hz), un **array di 4 microfoni** e un altoparlante. Testa con 2 gradi di libertà secondo alcune schede (varianti Smart e R1-D). La variante AIR avrebbe solo una camera monoculare. Fonti: [RBTX](https://a.storyblok.com/f/298593/x/fc2d98cfaa/rbtx_unitree_r1_variants_technical_datasheets_en-1.pdf), [Generation Robots](https://www.generationrobots.com/en/404414-unitree-r1-edu-humanoid-robot.html), [RobotShop](https://ca.robotshop.com/products/unitree-r1-humanoid-robot), [manuale MYBOTSHOP](https://www.docs.mybotshop.de/downloads/R1_User_Manual.pdf).
+- LiDAR: solo la scheda della EDU U2 (Smart) parla di LiDAR 3D; per le altre nessuna fonte. Il "LiDAR 4D" cercato non compare in nessuna fonte.
+- Le schede **non concordano** su nomi e gradi di libertà delle varianti (U1…U6, Standard/Smart/Pro; 24, 26, 38-40): va chiesto quale variante è stata ordinata.
+- La camera è quindi **già nella testa**: non c'è nulla da "comprare dopo" per la camera integrata. Una camera aggiuntiva (per esempio una RealSense D455/D435i, venduta come accessorio per il G1: [OpenELAB](https://openelab.com/blogs/learn/intel-realsense-d455-depth-camera-for-unitree-g1-edu-complete-guide)) è plausibile ma **per l'R1 non ho trovato né compatibilità né staffa ufficiale**; il manuale prevede punti M4 sul petto, da forare e filettare (29.3).
+- **Domande aperte per Unitree/distributore:** i flussi della camera sono accessibili dall'SDK o dal Jetson (USB standard, servizio Unitree, topic DDS)? C'è un'uscita o un fissaggio ufficiale per una camera extra? Quale variante include quale sensore?
+
+### 32.2 Dove gira il controllore (Jetson) [parte non verificata]
+- Alcune varianti EDU hanno un modulo NVIDIA Jetson Orin (40-100 TOPS; il manuale descrive un Orin NX da 16 GB, IP predefinito `192.168.123.164`, collegato via USB-C). **Le fonti non concordano se sia incluso o opzionale** (29.1 contro 29.5).
+- Il robot ha anche una porta Ethernet RJ45 e l'esempio del manuale prende il nome dell'interfaccia di rete da riga di comando: indica che il codice può girare **da un computer esterno via rete** (deduzione mia). Possibili posti per il controllore: Jetson a bordo, PC via Ethernet, PC via Wi-Fi.
+- **Non verificato:** quali sono ammessi/consigliati da Unitree, se per usare il basso livello vada disattivato il controllore di locomozione interno, quale sia la latenza tra il Jetson e i motori. Un'affermazione precedente ("un controllore a basso livello spesso gira a bordo") era una generalizzazione e non vale per l'R1 senza verifica.
+- Collegamento con la sezione 31: la policy cade già con 40 ms di ritardo aggiunto in simulazione; il ritardo reale del loop non è noto.
+
+### 32.3 Applicazioni proposte, con criteri di successo misurabili [proposte mie, non provate sul robot]
+| Demo | Cosa fa | Come si verifica | Serve | Rischio |
+|---|---|---|---|---|
+| **A. Guarda e saluta** | robot sostenuto, la camera rileva una persona (o un marcatore) e un braccio saluta | % di riconoscimenti su N prove, falsi saluti a scena vuota, ritardo di reazione | camera, SDK per il braccio (la testa solo se la variante ha i giunti) | basso (robot fermo e sostenuto) |
+| **B. Raggiungi il marcatore** | un AprilTag a 2-3 m; un livello alto calcola `vx/vy/wz` e li passa alla nostra policy (voce C3) | % di arrivi entro X cm, tempo, errore finale col metro | camminata funzionante sul robot reale + camera | medio |
+| **C. Prendi un oggetto leggero** | prende un oggetto e lo sposta | oggetti presi su N tentativi | mano Dex3-1 (opzionale EDU) | medio, difficile |
+Limiti noti per C (schede di rivenditori): circa 2 kg per braccio, carico di prova di 500 g su un cilindro rigido da 50 mm per la Dex3-1, bracci a 5 gradi di libertà; un VLA come GR00T richiederebbe più calcolo (29.5).
+Altre prove misurabili con strumenti semplici: camminata di 3 m (deriva, velocità, cadute su N prove con metro e cronometro), latenza del loop, spinta (prima in simulazione, B3). **Non ho trovato esempi di laboratori universitari con l'R1 EDU** (visione, navigazione, RL): le proposte non hanno un precedente verificato.
+
+### 32.4 Camera in MuJoCo [verificato nel progetto `demos/greet_unitree_mujoco`; qui la teoria]
+- Il modello `R1_C++.xml` **non ha camere** (solo il sito `imu` sul pelvis) e la testa è fatta di due mesh **senza giunti** fissate a `torso_link`: nel nostro simulatore la testa non si muove (la demo A "testa che segue la persona" non è simulabile con questo modello).
+- Si aggiunge un `<camera>` al corpo `torso_link` (da Python con `MjSpec`, senza modificare il file di Unitree) e si legge l'immagine con `mujoco.Renderer`. La camera di MuJoCo guarda lungo il proprio asse −z; MuJoCo è **a foro stenopeico**, senza distorsione né fisheye (l'angolo vero di 146°×124° si approssima solo grossolanamente).
+- Il rendering fuori schermo **funziona in WSL** sul nostro sistema (provato, backend predefinito). `unitree_mujoco.py` usa `launch_passive` (finestra, nessuna immagine per altri processi): il progetto `demos/greet_unitree_mujoco` usa quindi un simulatore proprio che pubblica le immagini su DDS (vedi la sezione 33).
+- Le immagini simulate sono molto più pulite di quelle reali (luce, rumore, riflessi), e la profondità simulata è perfetta (la reale ha rumore e 10 Hz): un algoritmo che funziona in simulazione può andare peggio sul robot.
+
+### 32.5 Come mettere una persona nella scena [ricerca web; solo parte verificata nella 33]
+- **MuJoCo, strada scelta:** forme semplici, oppure una mesh importata (OBJ/STL; `obj2mjcf` converte con texture: [repo](https://github.com/kevinzakka/obj2mjcf); una fonte datata dice un solo materiale per mesh, **non verificato** su MuJoCo 3.16). MuJoCo usa l'involucro convesso per le collisioni delle mesh: per una persona solo da vedere si marca la geometria come solo grafica (`contype=0`).
+- **SMPL / SMPLSim:** generatore di umanoidi SMPL per MuJoCo ([SMPLSim](https://github.com/ZhengyiLuo/SMPLSim), [UHC](https://github.com/ZhengyiLuo/UHC), [istruzioni](https://raw.githubusercontent.com/ZhengyiLuo/PHC/master/docs/smpl_robot_instruction.MD)): corpi diversi, a capsule o a mesh, con giunti (cadrebbero: servirebbe fissarli o muoverli come corpi `mocap`). Una fonte indica la repo "ancora in costruzione". I modelli SMPL hanno, per quanto ricordo, **licenza di ricerca non commerciale: non verificato**, da controllare se il lavoro col cliente è commerciale. Non provato.
+- **Isaac Sim** ha estensioni per persone animate (`omni.anim.people`, in sostituzione da `Isaacsim.Replicator.Agent`; personaggi in `Isaac/People/Characters/`: [4.5](https://docs.isaacsim.omniverse.nvidia.com/4.5.0/replicator_tutorials/ext_replicator-agent/ext_omni_anim_people.html), [5.1](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/action_and_event_data_generation/ext_replicator-agent/ext_omni_anim_people.html)), ma: **non è supportato in WSL2** (supporto ufficiale: Linux e Windows nativo; [requisiti](https://docs.isaacsim.omniverse.nvidia.com/latest/installation/requirements.html), [forum NVIDIA](https://forums.developer.nvidia.com/t/is-it-possible-to-run-isaac-sim-in-wsl2/349609)); l'R1 risulta supportato in `unitree_rl_mjlab` e non in `unitree_rl_lab` (Go2, H1, G1-29dof: [mirror](https://gitee.com/hilbertw/unitree_rl_lab)); tutto il nostro lavoro (policy, controllore, ponte DDS) è in MuJoCo. Passare a Isaac significherebbe ricominciare. GPU del sistema: RTX 5060 portatile da 8 GB (i minimi indicati dai forum sono una RTX 3070 da 8 GB; raccomandata una 4080 da 16 GB).
+- **Scelta fatta:** restare in MuJoCo (progetto `demos/greet_unitree_mujoco`, sezione 33).
+
+---
+
+## 33. Progetto separato «saluta la persona» (spostato il 2026-12-02)
+
+Le sezioni 33 (demo a script unico) e 34 (architettura DDS) di questa guida sono state spostate nel **progetto isolato** `demos/greet_unitree_mujoco/`, che ha **README, AGENTS.md e guida propri** (`docs/guida.md`): serve a studiare in ordine la physical AI senza mescolare questo argomento con la camminata. Qui resta solo questo puntatore.
+Sintesi (dettagli e limiti nel progetto): simulatore e controllore in due processi che parlano solo via DDS; camera simulata sulla testa del robot sospeso; YOLO su CPU; saluto con il braccio destro. Esito in simulazione: persona 1 saluto (OK), scena vuota e oggetti-esca 0 saluti, manichino di forme semplici non affidabile (FALLITO). Nessuna prova sul robot reale.

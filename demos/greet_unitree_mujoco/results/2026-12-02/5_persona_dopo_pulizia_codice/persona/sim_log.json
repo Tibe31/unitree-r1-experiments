@@ -1,0 +1,17 @@
+{
+ "scenario": "persona",
+ "distance": 2.2,
+ "person_delay": 6.0,
+ "duration": 24.0,
+ "timestep": 0.005,
+ "gt_in_frame_rel": 7.76,
+ "arm_raised_rel": [
+  9.67
+ ],
+ "max_wrist_above_shoulder": 0.246,
+ "images_published": 289,
+ "sim_wall_s": 30.1,
+ "n_lowcmd": 5231,
+ "first_cmd_sim": 3.349999999999951,
+ "render_encode_ms_mediana": 99.0
+}

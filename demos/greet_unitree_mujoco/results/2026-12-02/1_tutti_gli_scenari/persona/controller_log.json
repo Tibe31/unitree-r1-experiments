@@ -1,0 +1,29 @@
+{
+ "frames_received": 223,
+ "frames_dropped": 5,
+ "frames_person": 194,
+ "max_conf": 0.94,
+ "first_detection_stamp": 11.9,
+ "wave_starts_stamp": [
+  12.47
+ ],
+ "events": [
+  "t_sim=12.47: saluto"
+ ],
+ "transport_ms": {
+  "mediana": 1.0,
+  "max": 6.2
+ },
+ "yolo_ms": {
+  "mediana": 61.9,
+  "max": 2136.8
+ },
+ "decode_ms": {
+  "mediana": 0.9,
+  "max": 10.4
+ },
+ "camera_to_wave_ms": [
+  70.3
+ ],
+ "lowcmd_sent": 9741
+}
