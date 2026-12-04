@@ -17,7 +17,7 @@
 4. **Codice commentato riga per riga** (richiesta esplicita sul codice nuovo): niente codice morto, nessuna variabile o import inutilizzato («stato dell'arte»).
 5. **Commit solo su richiesta**; i **push li fa l'utente**. Messaggi di commit in italiano. Nessun token, password o email nei file.
 6. Prima di cancellare o sovrascrivere guarda il bersaglio; backup per ciò che non è sotto git. Non rilanciare da soli processi fermati.
-7. **Foto di persone vere** (`assets/`, `out*/`): solo uso locale, mai nel repo, mai mostrate al cliente.
+7. **Foto di persone vere** (`assets/`, `out*/`): solo uso locale, mai nel repo, mai mostrate al cliente. Unica eccezione deliberata dall'utente: la GIF in `docs/media/`.
 
 ## 3. Ambiente
 - Windows 11 + WSL2 (Ubuntu, utente `andrea`). L'agente gira su Windows e raggiunge WSL con `wsl.exe -d Ubuntu -- bash -s <<'EOF' ... EOF` (heredoc **con apici**; i testi lunghi con Write su file e poi `python3 script.py`: gli apici inversi dentro un heredoc senza apici vengono eseguiti dalla shell).
@@ -36,6 +36,7 @@
 | Mondo virtuale | `scene_builder.py` (`MjSpec` su `scene.xml` di Unitree, in memoria) |
 | Saluto | `arm_wave.py` |
 | Orchestrazione | `run_experiment.sh` (+ `summarize.py`); variabili `OUT_ROOT`, `VIEW=1|save` |
+| GIF dimostrativa | `docs/media/persona_demo.gif` (montaggio di vista esterna + camera con YOLO; gli strumenti per produrla sono stati eliminati dopo l'uso). Contiene la foto di una persona vera (ritaglio del `bus.jpg` di esempio di ultralytics, licenza non verificata): **l'utente ha deciso di committarla il 2026-12-04**; `assets/` e `out*/` restano locali |
 | Metadati della policy | `data/r1_policy_lungo1.onnx` (nomi giunti, posa, guadagni) |
 | Risultati archiviati | `results/2026-12-02/` (solo JSON) |
 | Ambiente | `.venv/` (locale), `requirements.txt` |

@@ -5,6 +5,11 @@ La parte importante non è il saluto ma **l'architettura**: simulatore e control
 
 > Stato: **solo simulazione**, nessuna prova sul robot reale. Per chi riparte da zero: leggi `AGENTS.md`; per la cronaca completa, i risultati e i limiti: `docs/guida.md`.
 
+## Come appare (GIF)
+![Esperimento in esecuzione: a sinistra la vista esterna, a destra la camera del robot con i riquadri di YOLO](docs/media/persona_demo.gif)
+
+A sinistra la vista esterna (il robot sospeso e la persona che entra dal bordo destro), a destra quello che vede il robot con i riquadri di YOLO (arancione = persona scartata dal filtro, verde = persona valida) e lo stato del controllore. È un montaggio di due viste della stessa esecuzione, non una registrazione dello schermo.
+
 ## Come sono fatti i tre processi
 ```
  greet_sim.py                                   greet_controller.py                         camera_viewer.py
@@ -73,3 +78,4 @@ Tempi misurati (portatile, CPU): immagine → comando di saluto 35-56 ms; YOLO 3
 ## Limiti (da non dimenticare)
 Robot **sospeso rigidamente** (bacino fisso), non con la band elastica; saluto **in anello aperto**, senza la policy di camminata; persona = **cartello piatto** con una foto; posizione della camera **stimata**; argomenti della camera **nostri**; nessuna prova sul robot reale né con ritardi di rete reali.
 Le immagini in `assets/` e `out*/` ritraggono persone vere: **uso solo locale**, non vanno nel repo né mostrate al cliente.
+La GIF `docs/media/persona_demo.gif` è l'**unica eccezione**: contiene la stessa foto (una persona del `bus.jpg` di esempio di ultralytics, licenza d'uso non verificata) e l'utente ha deciso di includerla nel repo (2026-12-04).
