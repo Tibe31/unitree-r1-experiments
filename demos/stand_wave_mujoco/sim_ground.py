@@ -1,0 +1,115 @@
+"""Simulatore del test "equilibrio mentre saluta": R1 con i piedi a terra (nessuna band, nessun sostegno), senza finestra.
+Processo SEPARATO dal controllore: dialogano solo via DDS (rt/lowcmd e rt/lowstate, creati dal bridge di Unitree).
+Registra a 50 Hz la verita' a terra (quota e inclinazione del bacino, spostamento, braccio destro) e scrive sim_log.json."""
+import argparse  # opzioni da riga di comando
+import json  # scrittura del log
+import sys  # sys.path
+import threading  # un thread per la fisica, il principale aspetta
+import time  # orologio reale (per andare a velocita' reale)
+from pathlib import Path  # percorsi
+
+import mujoco  # motore di fisica
+import numpy as np  # calcoli numerici
+import onnxruntime as ort  # solo per leggere i metadati (posa di default) dell'ONNX
+
+HERE = Path(__file__).resolve().parent  # cartella di questo file
+REPO = HERE.parents[1]  # radice di unitree-r1-experiments
+sys.path.insert(0, str(REPO / "unitree_mujoco/simulate_python"))  # config.py e bridge originali di Unitree (copia nel repo)
+import config  # noqa: E402  (dominio DDS 1, interfaccia "lo", passo di simulazione 0,005 s)
+from unitree_sdk2py.core.channel import ChannelFactoryInitialize  # noqa: E402  (avvia DDS)
+from unitree_sdk2py_bridge import UnitreeSdk2Bridge  # noqa: E402  (collega MuJoCo ai topic DDS)
+
+R1_SCENE = Path.home() / "workspace/unitree_mujoco/unitree_robots/r1/scene.xml"  # scena di Unitree (robot + pavimento)
+LOG_EVERY = 10  # un campione ogni 10 passi fisici = 50 Hz
+FALL_Z = 0.45  # m: bacino sotto questa quota = caduto
+HOME_Z = 0.76  # m: quota iniziale del bacino (HOME_KEYFRAME del training)
+FALL_TILT = 1.0  # rad: bacino inclinato oltre questo angolo = caduto
+
+
+class Bridge(UnitreeSdk2Bridge):  # il bridge di Unitree, piu' la lettura del segnale "saluto in corso"
+    first_cmd_sim = None  # tempo di simulazione del primo LowCmd (None finche' non arriva)
+    wave_flag = 0  # ultimo valore di reserve[0] ricevuto: il controllore lo mette a 1 mentre il braccio esegue il saluto
+
+    def LowCmdHandler(self, msg):  # chiamato a ogni LowCmd letto da DDS
+        if self.first_cmd_sim is None:  # primo comando...
+            self.first_cmd_sim = float(self.mj_data.time)  # ...ne ricordo l'istante
+        self.wave_flag = int(msg.reserve[0])  # campo "reserve" del messaggio: lo usiamo solo come marcatore del test
+        super().LowCmdHandler(msg)  # poi il comportamento originale (calcolo delle coppie)
+
+
+def main():  # tutto il programma
+    ap = argparse.ArgumentParser()  # lettore delle opzioni
+    ap.add_argument("--duration", type=float, default=16.0, help="secondi simulati dopo il primo LowCmd")  # durata
+    ap.add_argument("--max-wait", type=float, default=60.0, help="s reali di attesa del controllore")  # timeout
+    ap.add_argument("--out", default=str(HERE / "out" / "prova"))  # cartella di uscita
+    args = ap.parse_args()  # leggo
+    Path(args.out).mkdir(parents=True, exist_ok=True)  # creo la cartella
+
+    model = mujoco.MjModel.from_xml_path(str(R1_SCENE))  # modello: robot sul pavimento
+    model.opt.timestep = config.SIMULATE_DT  # passo 0,005 s come unitree_mujoco
+    data = mujoco.MjData(model)  # stato
+    # Condizione iniziale: il robot parte GIA' IN PIEDI nella posa di default della policy (stessa del training: bacino a 0,76 m).
+    # Partendo con i giunti a zero e senza sostegno cade durante la rampa iniziale (verificato: caduto a 1,2 s).
+    meta = ort.InferenceSession(str(HERE / "data" / "r1_policy_lungo1.onnx"), providers=["CPUExecutionProvider"]).get_modelmeta().custom_metadata_map
+    names = meta["joint_names"].split(",")  # nomi dei 24 giunti
+    default_q = [float(v) for v in meta["default_joint_pos"].split(",")]  # posa di default
+    for n, v in zip(names, default_q):  # per ogni giunto...
+        data.qpos[model.joint(n).qposadr[0]] = v  # ...imposto l'angolo di default
+    data.qpos[2] = HOME_Z  # quota del bacino
+    mujoco.mj_forward(model, data)  # calcolo la cinematica iniziale
+    pelvis = model.body("pelvis").id  # indice del corpo "bacino"
+    rsp_adr = model.joint("right_shoulder_pitch_joint").qposadr[0]  # posizione in qpos della spalla destra (pitch)
+    rel_adr = model.joint("right_elbow_joint").qposadr[0]  # idem per il gomito destro
+
+    ChannelFactoryInitialize(config.DOMAIN_ID, config.INTERFACE)  # DDS: dominio 1, interfaccia "lo"
+    bridge = Bridge(model, data)  # da ora legge rt/lowcmd e pubblica rt/lowstate
+    log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "t": [], "z": [], "tilt": [],
+           "x": [], "y": [], "wave": [], "rsp": [], "rel": [], "sim_wall_s": None}  # il log che scriveremo
+    done = threading.Event()  # segnale di fine
+
+    def sim_loop():  # thread della fisica
+        t_wall0 = time.perf_counter()  # orologio reale di partenza
+        step = 0  # contatore dei passi
+        stop_at = None  # tempo di simulazione in cui fermarsi
+        while True:  # ciclo dei passi
+            t0 = time.perf_counter()  # inizio del passo
+            fc = bridge.first_cmd_sim  # tempo del primo comando (o None)
+            if fc is None:  # il controllore non e' ancora partito:
+                if time.perf_counter() - t_wall0 > args.max_wait:  # timeout
+                    print("[sim] nessun LowCmd: esco", flush=True)  # lo dico
+                    break  # esco
+                time.sleep(0.01)  # il robot resta FERMO (senza comandi crollerebbe): la fisica non avanza
+                continue  # riprovo
+            mujoco.mj_step(model, data)  # UN passo di fisica con i comandi arrivati dal controllore
+            step += 1  # conto il passo
+            if step % LOG_EVERY == 0:  # ogni 10 passi registro un campione
+                zax = data.xmat[pelvis].reshape(3, 3)[2, 2]  # componente z dell'asse z del bacino = coseno dell'inclinazione
+                tilt = float(np.arccos(np.clip(zax, -1.0, 1.0)))  # inclinazione del bacino rispetto alla verticale (rad)
+                log["t"].append(round(float(data.time - fc), 3))  # tempo dal primo comando
+                log["z"].append(round(float(data.qpos[2]), 4))  # quota del bacino
+                log["tilt"].append(round(tilt, 4))  # inclinazione
+                log["x"].append(round(float(data.qpos[0]), 4))  # posizione del bacino in x (avanti)
+                log["y"].append(round(float(data.qpos[1]), 4))  # posizione del bacino in y (lato)
+                log["wave"].append(bridge.wave_flag)  # il saluto e' in corso?
+                log["rsp"].append(round(float(data.qpos[rsp_adr]), 4))  # angolo reale spalla destra (pitch)
+                log["rel"].append(round(float(data.qpos[rel_adr]), 4))  # angolo reale gomito destro
+                if log["fell_at"] is None and (data.qpos[2] < FALL_Z or tilt > FALL_TILT):  # caduto?
+                    log["fell_at"] = round(float(data.time - fc), 2)  # istante della caduta
+                    stop_at = data.time + 1.5  # continuo ancora 1,5 s per vederla, poi mi fermo
+            if data.time - fc >= args.duration or (stop_at is not None and data.time >= stop_at):  # fine
+                break  # esco
+            sleep = model.opt.timestep - (time.perf_counter() - t0)  # tempo avanzato rispetto ai 5 ms
+            if sleep > 0:  # se ero piu' veloce del tempo reale...
+                time.sleep(sleep)  # ...aspetto: velocita' reale
+        log["first_cmd_sim"] = bridge.first_cmd_sim  # annoto il tempo del primo comando
+        log["sim_wall_s"] = round(time.perf_counter() - t_wall0, 1)  # secondi reali impiegati
+        done.set()  # avviso il programma principale
+
+    threading.Thread(target=sim_loop, daemon=True).start()  # avvio la fisica
+    done.wait()  # aspetto la fine
+    (Path(args.out) / "sim_log.json").write_text(json.dumps(log))  # scrivo il log
+    print("[sim] finito: caduto=%s, %d campioni, %.1f s reali" % (log["fell_at"], len(log["t"]), log["sim_wall_s"] or 0), flush=True)  # riga finale
+
+
+if __name__ == "__main__":  # eseguito come programma
+    main()  # parte

@@ -1,0 +1,6 @@
+# Ambiente del progetto (Python 3.11): simulatore (MuJoCo + bridge Unitree) e controllore (ONNX + SDK DDS)
+cyclonedds==0.10.2
+mujoco==3.16.0
+numpy==2.4.6
+onnxruntime==1.32.0
+pygame==2.6.1
