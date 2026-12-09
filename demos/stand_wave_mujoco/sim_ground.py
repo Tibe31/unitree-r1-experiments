@@ -1,10 +1,11 @@
-"""Simulatore del test "equilibrio mentre saluta": R1 con i piedi a terra (nessuna band, nessun sostegno), senza finestra.
+"""Simulatore del test "equilibrio mentre saluta": R1 con i piedi a terra (nessuna band, nessun sostegno).
 Processo SEPARATO dal controllore: dialogano solo via DDS (rt/lowcmd e rt/lowstate, creati dal bridge di Unitree).
-Registra a 50 Hz la verita' a terra (quota e inclinazione del bacino, spostamento, braccio destro) e scrive sim_log.json."""
+Registra a 50 Hz la verita' a terra (quota e inclinazione del bacino, spostamento, braccio destro, contatti dei piedi con il pavimento)
+e scrive sim_log.json. Senza --viewer gira senza finestra; con --viewer apre la finestra di MuJoCo."""
 import argparse  # opzioni da riga di comando
 import json  # scrittura del log
 import sys  # sys.path
-import threading  # un thread per la fisica, il principale aspetta
+import threading  # un thread per la fisica, uno per la finestra, il principale aspetta
 import time  # orologio reale (per andare a velocita' reale)
 from pathlib import Path  # percorsi
 
@@ -24,6 +25,7 @@ LOG_EVERY = 10  # un campione ogni 10 passi fisici = 50 Hz
 FALL_Z = 0.45  # m: bacino sotto questa quota = caduto
 HOME_Z = 0.76  # m: quota iniziale del bacino (HOME_KEYFRAME del training)
 FALL_TILT = 1.0  # rad: bacino inclinato oltre questo angolo = caduto
+G = 9.81  # m/s^2: accelerazione di gravita' (per calcolare il peso del robot)
 
 
 class Bridge(UnitreeSdk2Bridge):  # il bridge di Unitree, piu' la lettura del segnale "saluto in corso"
@@ -41,6 +43,7 @@ def main():  # tutto il programma
     ap = argparse.ArgumentParser()  # lettore delle opzioni
     ap.add_argument("--duration", type=float, default=16.0, help="secondi simulati dopo il primo LowCmd")  # durata
     ap.add_argument("--max-wait", type=float, default=60.0, help="s reali di attesa del controllore")  # timeout
+    ap.add_argument("--viewer", action="store_true", help="apre la finestra di MuJoCo (tasto C: punti di contatto, F: forze)")  # finestra
     ap.add_argument("--out", default=str(HERE / "out" / "prova"))  # cartella di uscita
     args = ap.parse_args()  # leggo
     Path(args.out).mkdir(parents=True, exist_ok=True)  # creo la cartella
@@ -60,12 +63,40 @@ def main():  # tutto il programma
     pelvis = model.body("pelvis").id  # indice del corpo "bacino"
     rsp_adr = model.joint("right_shoulder_pitch_joint").qposadr[0]  # posizione in qpos della spalla destra (pitch)
     rel_adr = model.joint("right_elbow_joint").qposadr[0]  # idem per il gomito destro
+    floor_id = model.geom("floor").id  # indice della geometria "pavimento"
+    foot_body = {"L": model.body("left_ankle_roll_link").id, "R": model.body("right_ankle_roll_link").id}  # corpi dei due piedi
+    weight_n = float(model.body_subtreemass[pelvis]) * G  # peso del robot in newton (massa di tutto cio' che sta sotto il bacino)
+
+    def floor_contacts():  # contatti con il pavimento: quanti per piede, forza normale per piede, quanti da altre parti del corpo
+        count = {"L": 0, "R": 0, "other": 0}  # numero di contatti: piede sinistro, destro, altre parti
+        force = {"L": 0.0, "R": 0.0}  # forza normale totale (N) su ciascun piede
+        wrench = np.zeros(6)  # buffer: forza (3) e momento (3) di un contatto, nel sistema del contatto
+        for i in range(data.ncon):  # per ognuno dei contatti attivi in questo istante
+            c = data.contact[i]  # il contatto i-esimo
+            if floor_id not in (c.geom1, c.geom2):  # non coinvolge il pavimento: lo salto
+                continue  # prossimo contatto
+            other = c.geom2 if c.geom1 == floor_id else c.geom1  # l'altra geometria del contatto
+            body = model.geom_bodyid[other]  # il corpo a cui appartiene
+            key = "L" if body == foot_body["L"] else ("R" if body == foot_body["R"] else None)  # e' un piede?
+            if key is None:  # non e' un piede (ginocchio, mano, busto...): segnale di caduta o di appoggio improprio
+                count["other"] += 1  # lo conto a parte
+                continue  # prossimo contatto
+            count[key] += 1  # conto il contatto per quel piede
+            mujoco.mj_contactForce(model, data, i, wrench)  # forza di questo contatto
+            force[key] += float(wrench[0])  # la componente 0 e' la forza NORMALE (perpendicolare al pavimento)
+        return count, force  # risultati
 
     ChannelFactoryInitialize(config.DOMAIN_ID, config.INTERFACE)  # DDS: dominio 1, interfaccia "lo"
     bridge = Bridge(model, data)  # da ora legge rt/lowcmd e pubblica rt/lowstate
-    log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "t": [], "z": [], "tilt": [],
-           "x": [], "y": [], "wave": [], "rsp": [], "rel": [], "sim_wall_s": None}  # il log che scriveremo
+    log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "weight_n": round(weight_n, 1),
+           "t": [], "z": [], "tilt": [], "x": [], "y": [], "wave": [], "rsp": [], "rel": [],
+           "cl": [], "cr": [], "fl": [], "fr": [], "c_other": [], "sim_wall_s": None}  # il log che scriveremo
     done = threading.Event()  # segnale di fine
+    locker = threading.Lock()  # un solo thread alla volta tocca `data` (fisica e finestra lo condividono)
+    viewer = None  # per ora nessuna finestra
+    if args.viewer:  # se richiesta...
+        import mujoco.viewer as mjv  # ...importo il visualizzatore
+        viewer = mjv.launch_passive(model, data)  # finestra "passiva": la aggiorniamo noi con viewer.sync()
 
     def sim_loop():  # thread della fisica
         t_wall0 = time.perf_counter()  # orologio reale di partenza
@@ -74,29 +105,40 @@ def main():  # tutto il programma
         while True:  # ciclo dei passi
             t0 = time.perf_counter()  # inizio del passo
             fc = bridge.first_cmd_sim  # tempo del primo comando (o None)
+            if viewer is not None and not viewer.is_running():  # finestra chiusa dall'utente
+                print("[sim] finestra chiusa: esco", flush=True)  # lo dico
+                break  # esco
             if fc is None:  # il controllore non e' ancora partito:
                 if time.perf_counter() - t_wall0 > args.max_wait:  # timeout
                     print("[sim] nessun LowCmd: esco", flush=True)  # lo dico
                     break  # esco
                 time.sleep(0.01)  # il robot resta FERMO (senza comandi crollerebbe): la fisica non avanza
                 continue  # riprovo
-            mujoco.mj_step(model, data)  # UN passo di fisica con i comandi arrivati dal controllore
-            step += 1  # conto il passo
-            if step % LOG_EVERY == 0:  # ogni 10 passi registro un campione
-                zax = data.xmat[pelvis].reshape(3, 3)[2, 2]  # componente z dell'asse z del bacino = coseno dell'inclinazione
-                tilt = float(np.arccos(np.clip(zax, -1.0, 1.0)))  # inclinazione del bacino rispetto alla verticale (rad)
-                log["t"].append(round(float(data.time - fc), 3))  # tempo dal primo comando
-                log["z"].append(round(float(data.qpos[2]), 4))  # quota del bacino
-                log["tilt"].append(round(tilt, 4))  # inclinazione
-                log["x"].append(round(float(data.qpos[0]), 4))  # posizione del bacino in x (avanti)
-                log["y"].append(round(float(data.qpos[1]), 4))  # posizione del bacino in y (lato)
-                log["wave"].append(bridge.wave_flag)  # il saluto e' in corso?
-                log["rsp"].append(round(float(data.qpos[rsp_adr]), 4))  # angolo reale spalla destra (pitch)
-                log["rel"].append(round(float(data.qpos[rel_adr]), 4))  # angolo reale gomito destro
-                if log["fell_at"] is None and (data.qpos[2] < FALL_Z or tilt > FALL_TILT):  # caduto?
-                    log["fell_at"] = round(float(data.time - fc), 2)  # istante della caduta
-                    stop_at = data.time + 1.5  # continuo ancora 1,5 s per vederla, poi mi fermo
-            if data.time - fc >= args.duration or (stop_at is not None and data.time >= stop_at):  # fine
+            with locker:  # sezione protetta: la finestra non legge `data` a meta' passo
+                mujoco.mj_step(model, data)  # UN passo di fisica con i comandi arrivati dal controllore
+                step += 1  # conto il passo
+                if step % LOG_EVERY == 0:  # ogni 10 passi registro un campione
+                    zax = data.xmat[pelvis].reshape(3, 3)[2, 2]  # componente z dell'asse z del bacino = coseno dell'inclinazione
+                    tilt = float(np.arccos(np.clip(zax, -1.0, 1.0)))  # inclinazione del bacino rispetto alla verticale (rad)
+                    count, force = floor_contacts()  # contatti con il pavimento in questo istante
+                    log["t"].append(round(float(data.time - fc), 3))  # tempo dal primo comando
+                    log["z"].append(round(float(data.qpos[2]), 4))  # quota del bacino
+                    log["tilt"].append(round(tilt, 4))  # inclinazione
+                    log["x"].append(round(float(data.qpos[0]), 4))  # posizione del bacino in x (avanti)
+                    log["y"].append(round(float(data.qpos[1]), 4))  # posizione del bacino in y (lato)
+                    log["wave"].append(bridge.wave_flag)  # il saluto e' in corso?
+                    log["rsp"].append(round(float(data.qpos[rsp_adr]), 4))  # angolo reale spalla destra (pitch)
+                    log["rel"].append(round(float(data.qpos[rel_adr]), 4))  # angolo reale gomito destro
+                    log["cl"].append(count["L"])  # contatti del piede sinistro con il pavimento
+                    log["cr"].append(count["R"])  # contatti del piede destro
+                    log["fl"].append(round(force["L"], 1))  # forza normale sul piede sinistro (N)
+                    log["fr"].append(round(force["R"], 1))  # forza normale sul piede destro (N)
+                    log["c_other"].append(count["other"])  # contatti con il pavimento di parti che NON sono piedi
+                    if log["fell_at"] is None and (data.qpos[2] < FALL_Z or tilt > FALL_TILT):  # caduto?
+                        log["fell_at"] = round(float(data.time - fc), 2)  # istante della caduta
+                        stop_at = data.time + 1.5  # continuo ancora 1,5 s per vederla, poi mi fermo
+                finished = data.time - fc >= args.duration or (stop_at is not None and data.time >= stop_at)  # fine della prova?
+            if finished:  # se si', esco (fuori dal lucchetto)
                 break  # esco
             sleep = model.opt.timestep - (time.perf_counter() - t0)  # tempo avanzato rispetto ai 5 ms
             if sleep > 0:  # se ero piu' veloce del tempo reale...
@@ -105,8 +147,21 @@ def main():  # tutto il programma
         log["sim_wall_s"] = round(time.perf_counter() - t_wall0, 1)  # secondi reali impiegati
         done.set()  # avviso il programma principale
 
+    def viewer_loop():  # thread della finestra: copia lo stato corrente nella finestra 50 volte al secondo
+        while not done.is_set() and viewer.is_running():  # finche' si simula e la finestra e' aperta
+            with locker:  # protetto: la fisica non cambia `data` durante la copia
+                viewer.sync()  # aggiorno la finestra
+            time.sleep(0.02)  # 50 fotogrammi al secondo
+
     threading.Thread(target=sim_loop, daemon=True).start()  # avvio la fisica
+    viewer_thread = None  # thread della finestra (se c'e')
+    if viewer is not None:  # se c'e' la finestra...
+        viewer_thread = threading.Thread(target=viewer_loop, daemon=True)  # ...creo anche il suo thread
+        viewer_thread.start()  # ...e lo avvio
     done.wait()  # aspetto la fine
+    if viewer is not None:  # chiusura ORDINATA della finestra (altrimenti il processo termina con un errore di memoria)
+        viewer_thread.join()  # aspetto che il thread della finestra smetta di usarla (esce da solo: `done` e' impostato)
+        viewer.close()  # chiudo la finestra
     (Path(args.out) / "sim_log.json").write_text(json.dumps(log))  # scrivo il log
     print("[sim] finito: caduto=%s, %d campioni, %.1f s reali" % (log["fell_at"], len(log["t"]), log["sim_wall_s"] or 0), flush=True)  # riga finale
 

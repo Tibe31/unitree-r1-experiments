@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lancia simulatore e controllore (due processi, solo DDS) per le prove A/B/C, N ripetizioni ciascuna, poi stampa la tabella.
 # Uso:  ./run_test.sh [A|B|C|D|E|tutte] [ripetizioni]      A = fermo senza saluto, B = fermo + saluto, C = camminata lenta + saluto
-# Variabili: OUT_ROOT=cartella dei risultati (default: out)
+# Variabili: OUT_ROOT=cartella dei risultati (default: out); VIEW=1 apre la finestra di MuJoCo (tasto C: punti di contatto, F: forze)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PY="$HERE/.venv/bin/python"                                  # unico ambiente del progetto
@@ -22,7 +22,7 @@ for s in $LIST; do
   for r in $(seq 1 "$REPS"); do
     OUT="$OUT_ROOT/$s/$r"; rm -rf "$OUT"; mkdir -p "$OUT"
     echo "=== prova $s, ripetizione $r"
-    "$PY" -u sim_ground.py --out "$OUT" > "$OUT/sim.log" 2>&1 &   # simulatore: attende il primo comando
+    "$PY" -u sim_ground.py --out "$OUT" ${VIEW:+--viewer} > "$OUT/sim.log" 2>&1 &   # simulatore: attende il primo comando
     SIM=$!
     sleep 3
     "$PY" -u wave_controller.py $CTL_ARGS --out "$OUT" > "$OUT/controller.log" 2>&1 &  # controllore

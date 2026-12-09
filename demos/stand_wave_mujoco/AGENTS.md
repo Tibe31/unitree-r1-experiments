@@ -16,7 +16,8 @@ Verificare in simulazione se la policy `lungo1` (24 giunti, camminata) resta in 
 3. Il robot parte già in piedi e la policy gira da subito (`--stand-time 0`); la rampa di 3 s lo fa cadere (senza band).
 4. Il test usa `reserve[0]` di `LowCmd` come marcatore: solo per il test.
 5. Ambiente: un solo `.venv` in questa cartella (vedi README); `out*/` e `.venv/` non vanno nel repo.
-6. Il codice della policy/training vive in `~/workspace/unitree_rl_mjlab`: non modificarlo da qui.
+6. `VIEW=1` apre la finestra di MuJoCo (tasto C contatti, F forze); chiusura ordinata del viewer obbligatoria (altrimenti segfault). Il log contiene i contatti piede-pavimento.
+7. Il codice della policy/training vive in `~/workspace/unitree_rl_mjlab`: non modificarlo da qui.
 
 ## Dove sta cosa
 `sim_ground.py`, `wave_controller.py`, `arm_wave.py`, `run_test.sh`, `summarize.py`, `data/r1_policy_lungo1.onnx`, `README.md`, `docs/guida.md`.

@@ -32,6 +32,9 @@ Vedi la tabella del README. Punti chiave:
 - Con il simulatore **fermo finché non arriva il primo `LowCmd`** il robot non crolla in attesa del controllore.
 - Il campo `reserve[0]` di `LowCmd` (libero) è usato come marcatore «saluto in corso» fra controllore e simulatore: serve solo al test, non va usato sul robot reale.
 
+- **Contatti dei piedi (2026-12-09):** il simulatore registra, per ogni campione, i contatti piede-pavimento (conteggio e forza normale per piede) e quelli di altre parti del corpo. Controllo [misurato]: forza normale totale sui piedi 283,7 N contro peso 283,8 N (massa sotto il bacino × 9,81), 4 punti di contatto per piede, 0 altrove. Con `--viewer`: nella finestra di MuJoCo, tasto `C` (punti di contatto) e `F` (forze) [conoscenza generale di MuJoCo, usati ma non verificati uno per uno].
+- Con la finestra aperta il processo andava in *segmentation fault* alla chiusura (il thread della finestra la usava ancora): si risolve facendo terminare il thread e chiamando `viewer.close()` prima di uscire.
+
 ## 6b. Possibili passi successivi
 1. Provare la robustezza: spinte laterali durante il saluto, massa del braccio aumentata, ritardo delle azioni (`--action-delay` esiste nel controllore di base).
 2. Se non regge: training con braccio destro a movimento casuale e premio `pose` allentato su quei giunti (circa 2 ore sulla GPU di questa macchina, [stima dalla guida principale]).

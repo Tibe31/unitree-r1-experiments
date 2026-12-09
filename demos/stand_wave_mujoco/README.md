@@ -34,13 +34,16 @@ uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requi
 uv pip install --python .venv/bin/python --no-deps -e ~/workspace/unitree_sdk2_python     # SDK di Unitree (clone esterno)
 ./run_test.sh tutte 5        # prove A B C D E, 5 ripetizioni ciascuna (circa 12 minuti), poi la tabella
 ./run_test.sh B 1            # una sola prova
+VIEW=1 ./run_test.sh B 1     # una prova con la finestra di MuJoCo
 ```
+**Nella finestra di MuJoCo:** tasto `C` = punti di contatto (un disco sotto ogni suola che tocca il pavimento), tasto `F` = forze di contatto (frecce). Il robot parte appena arriva il controllore; chiudendo la finestra la prova si interrompe.
 I risultati finiscono in `out_test/<prova>/<n>/` (ignorati da git): `sim_log.json`, `sim.log`, `controller.log`.
+Il log registra anche i contatti dei piedi con il pavimento (contatti e forza normale per piede, contatti di altre parti del corpo). Verifica [misurato]: nella prova A la forza normale totale sui piedi è 283,7 N contro un peso del robot di 283,8 N. La tabella ha due colonne in più: `2 piedi%` (tempo con entrambi i piedi a terra durante il saluto) e `altri` (contatti col pavimento di parti che non sono piedi).
 
 ## File
 | File | Cosa fa |
 |---|---|
-| `sim_ground.py` | Simulatore senza finestra, robot a terra; usa il bridge di Unitree (`unitree_mujoco/simulate_python`); scrive `sim_log.json` |
+| `sim_ground.py` | Simulatore (finestra opzionale con `--viewer`), robot a terra; usa il bridge di Unitree (`unitree_mujoco/simulate_python`); scrive `sim_log.json` |
 | `wave_controller.py` | Controllore: `PolicyController` (in `unitree_sdk2_python/example/r1/low_level/`) + saluto sul braccio destro |
 | `arm_wave.py` | Traiettoria del saluto (copia di quella di `greet_unitree_mujoco`) |
 | `run_test.sh`, `summarize.py` | Lancio delle prove e tabella |
