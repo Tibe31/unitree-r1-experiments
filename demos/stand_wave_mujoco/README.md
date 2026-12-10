@@ -35,6 +35,7 @@ uv pip install --python .venv/bin/python --no-deps -e ~/workspace/unitree_sdk2_p
 ./run_test.sh tutte 5        # prove A B C D E, 5 ripetizioni ciascuna (circa 12 minuti), poi la tabella
 ./run_test.sh B 1            # una sola prova
 VIEW=1 ./run_test.sh B 1     # una prova con la finestra di MuJoCo
+./run_push.sh "A D"          # serie di spinte (velocita' sommata al bacino) durante il saluto; ripresa automatica; tabella in fondo
 ```
 **Nella finestra di MuJoCo:** tasto `C` = punti di contatto (un disco sotto ogni suola che tocca il pavimento), tasto `F` = forze di contatto (frecce). Il robot parte appena arriva il controllore; chiudendo la finestra la prova si interrompe.
 I risultati finiscono in `out_test/<prova>/<n>/` (ignorati da git): `sim_log.json`, `sim.log`, `controller.log`.
@@ -46,6 +47,7 @@ Il log registra anche i contatti dei piedi con il pavimento (contatti e forza no
 | `sim_ground.py` | Simulatore (finestra opzionale con `--viewer`), robot a terra; usa il bridge di Unitree (`unitree_mujoco/simulate_python`); scrive `sim_log.json` |
 | `wave_controller.py` | Controllore: `PolicyController` (in `unitree_sdk2_python/example/r1/low_level/`) + saluto sul braccio destro |
 | `arm_wave.py` | Traiettoria del saluto (copia di quella di `greet_unitree_mujoco`) |
-| `run_test.sh`, `summarize.py` | Lancio delle prove e tabella |
+| `run_test.sh`, `summarize.py` | Lancio delle prove A-E e tabella |
+| `run_push.sh`, `summarize_push.py` | Serie di spinte sul bacino (`--push T VX VY` del simulatore) e tabella degli esiti |
 | `data/r1_policy_lungo1.onnx` | La policy (copia) |
 | `docs/guida.md` | Cosa si è fatto, misurato e non verificato |

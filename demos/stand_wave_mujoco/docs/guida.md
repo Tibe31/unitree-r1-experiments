@@ -35,7 +35,24 @@ Vedi la tabella del README. Punti chiave:
 - **Contatti dei piedi (2026-12-09):** il simulatore registra, per ogni campione, i contatti piede-pavimento (conteggio e forza normale per piede) e quelli di altre parti del corpo. Controllo [misurato]: forza normale totale sui piedi 283,7 N contro peso 283,8 N (massa sotto il bacino × 9,81), 4 punti di contatto per piede, 0 altrove. Con `--viewer`: nella finestra di MuJoCo, tasto `C` (punti di contatto) e `F` (forze) [conoscenza generale di MuJoCo, usati ma non verificati uno per uno].
 - Con la finestra aperta il processo andava in *segmentation fault* alla chiusura (il thread della finestra la usava ancora): si risolve facendo terminare il thread e chiamando `viewer.close()` prima di uscire.
 
+## 6c. Prove di spinta (2026-12-10) [misurato, simulazione]
+Metodo: a un istante scelto si **somma una velocità al bacino** (stesso meccanismo dell'evento `push_robot` del training, `push_by_setting_velocity` di mjlab: ogni 5-6 s, x e y fino a ±0,5 m/s, z ±0,4, rotazioni fino a ±0,52 rad/s, yaw ±0,78). Direzioni: avanti (x+), indietro (x-), sinistra (y+), destra (y-). Istanti: 5,4 s (braccio in salita) e 7,0 s (braccio alzato che saluta; il saluto va da ~4,9 s a ~9,5 s). Una prova per cella (la simulazione è deterministica). `./run_push.sh "A D"`, tabella con `summarize_push.py`.
+Scenari: **A** = fermo senza saluto (riferimento); **D** = fermo con saluto e osservazioni del braccio azzerate.
+Esito (numero = inclinazione massima dopo la spinta; CADE = caduto):
+
+| Intensità (m/s) | 0,5 (training) | 0,8 | 1,1 | 1,6 | 2,2 |
+|---|---|---|---|---|---|
+| A, 8 combinazioni direzione×istante | tutte in piedi (3–7°) | tutte in piedi | tutte in piedi (5–9°) | cade 1/8 (x+ a 7,0 s) | cade 6/8 (non provato dove era già caduto) |
+| D, 8 combinazioni | tutte in piedi (2–6°) | tutte in piedi | tutte in piedi (3–11°) | cade 3/8 (x+ a 5,4 e 7,0 s; y- a 5,4 s) | cade 3/8; 2 non provati perché già caduti a 1,6 |
+
+Letture:
+- **Fino a 1,1 m/s (più del doppio del massimo del training) nessuna caduta, né in A né in D.** [misurato]
+- **Il margine di D è un po' più basso di quello di A:** D cade già a 1,6 m/s in x+ e in y- (a 5,4 s), A solo in x+ a 7,0 s; a 2,2 m/s la maggioranza cade in entrambi. Ordine di grandezza: circa un gradino della griglia in meno. [misurato, griglia grossolana]
+- Le spinte laterali verso sinistra (y+) sono le meglio sopportate in entrambi gli scenari (nessuna caduta a 2,2 m/s). [misurato]
+- **Limiti:** griglia grossolana (0,5 / 0,8 / 1,1 / 1,6 / 2,2), una prova per cella, solo due istanti, solo impulsi di velocità sul bacino in 4 direzioni; nessuna variazione di massa, attrito, ritardo o rumore; nessuna prova sul robot reale. Non è provata la camminata (E) né il saluto con policy non modificata (B, che cade comunque).
+- **Conseguenza per il piano:** il trucco di azzerare le osservazioni del braccio non indebolisce molto la robustezza alle spinte nel caso ideale; un nuovo training con braccia casuali resta la soluzione pulita (non dipende dal trucco), ma non è urgente per questo motivo. Più rilevanti per il robot reale: ritardo delle azioni, massa e rigidezza dei motori.
+
 ## 6b. Possibili passi successivi
-1. Provare la robustezza: spinte laterali durante il saluto, massa del braccio aumentata, ritardo delle azioni (`--action-delay` esiste nel controllore di base).
+1. Provare la robustezza: ~~spinte~~ (fatte, 6c), massa del braccio aumentata, ritardo delle azioni (`--action-delay` esiste nel controllore di base).
 2. Se non regge: training con braccio destro a movimento casuale e premio `pose` allentato su quei giunti (circa 2 ore sulla GPU di questa macchina, [stima dalla guida principale]).
 3. Solo dopo: ragionare sul robot reale.

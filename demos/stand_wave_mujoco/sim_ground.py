@@ -44,6 +44,8 @@ def main():  # tutto il programma
     ap.add_argument("--duration", type=float, default=16.0, help="secondi simulati dopo il primo LowCmd")  # durata
     ap.add_argument("--max-wait", type=float, default=60.0, help="s reali di attesa del controllore")  # timeout
     ap.add_argument("--viewer", action="store_true", help="apre la finestra di MuJoCo (tasto C: punti di contatto, F: forze)")  # finestra
+    ap.add_argument("--push", type=float, nargs=3, metavar=("T", "VX", "VY"), default=None,
+                    help="spinta: a T s dal primo comando somma (VX, VY) m/s alla velocita' del bacino, come l'evento push_robot del training")  # spinta
     ap.add_argument("--out", default=str(HERE / "out" / "prova"))  # cartella di uscita
     args = ap.parse_args()  # leggo
     Path(args.out).mkdir(parents=True, exist_ok=True)  # creo la cartella
@@ -88,7 +90,7 @@ def main():  # tutto il programma
 
     ChannelFactoryInitialize(config.DOMAIN_ID, config.INTERFACE)  # DDS: dominio 1, interfaccia "lo"
     bridge = Bridge(model, data)  # da ora legge rt/lowcmd e pubblica rt/lowstate
-    log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "weight_n": round(weight_n, 1),
+    log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "weight_n": round(weight_n, 1), "push": None,
            "t": [], "z": [], "tilt": [], "x": [], "y": [], "wave": [], "rsp": [], "rel": [],
            "cl": [], "cr": [], "fl": [], "fr": [], "c_other": [], "sim_wall_s": None}  # il log che scriveremo
     done = threading.Event()  # segnale di fine
@@ -117,6 +119,10 @@ def main():  # tutto il programma
             with locker:  # sezione protetta: la finestra non legge `data` a meta' passo
                 mujoco.mj_step(model, data)  # UN passo di fisica con i comandi arrivati dal controllore
                 step += 1  # conto il passo
+                if args.push is not None and log["push"] is None and data.time - fc >= args.push[0]:  # e' il momento della spinta (una sola volta)
+                    data.qvel[0] += args.push[1]  # sommo VX alla velocita' del bacino lungo x (sistema del mondo; il robot guarda verso +x)
+                    data.qvel[1] += args.push[2]  # sommo VY lungo y (sinistra del robot)
+                    log["push"] = {"t": round(float(data.time - fc), 3), "vx": args.push[1], "vy": args.push[2]}  # lo registro
                 if step % LOG_EVERY == 0:  # ogni 10 passi registro un campione
                     zax = data.xmat[pelvis].reshape(3, 3)[2, 2]  # componente z dell'asse z del bacino = coseno dell'inclinazione
                     tilt = float(np.arccos(np.clip(zax, -1.0, 1.0)))  # inclinazione del bacino rispetto alla verticale (rad)

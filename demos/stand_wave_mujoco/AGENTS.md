@@ -8,7 +8,8 @@ Verificare in simulazione se la policy `lungo1` (24 giunti, camminata) resta in 
 
 ## Stato (misurato)
 - A (fermo, nessun saluto) in piedi; B (fermo + saluto) e C (0,3 m/s + saluto) **cadono 10/10** a ~1,4 s dal saluto; D ed E (stesse prove con osservazioni del braccio destro nascoste alla policy, `--mask-arm-obs`) **non cadono mai** (inclinazione ≤ 3°). Dettagli, limiti e passi successivi: `README.md`, `docs/guida.md`.
-- Non provato: spinte, variazioni di massa/attrito/ritardo, robot reale. Le ripetizioni sono deterministiche: non danno variabilità.
+- Spinte (2026-12-10, guida 6c): nessuna caduta fino a 1,1 m/s (training: 0,5) in A e D; cadute da 1,6 (D) o 1,6-2,2 (A) m/s. Il margine di D è appena più basso.
+- Non provato: variazioni di massa/attrito/ritardo, robot reale. Le ripetizioni sono deterministiche: non danno variabilità.
 
 ## Regole specifiche
 1. Due processi separati (`sim_ground.py`, `wave_controller.py`) che parlano **solo via DDS** (dominio 1, `lo`). Non fonderli in un programma.
