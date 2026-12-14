@@ -46,6 +46,10 @@ def main():  # tutto il programma
     ap.add_argument("--viewer", action="store_true", help="apre la finestra di MuJoCo (tasto C: punti di contatto, F: forze)")  # finestra
     ap.add_argument("--push", type=float, nargs=3, metavar=("T", "VX", "VY"), default=None,
                     help="spinta: a T s dal primo comando somma (VX, VY) m/s alla velocita' del bacino, come l'evento push_robot del training")  # spinta
+    ap.add_argument("--payload", type=float, default=0.0, help="SOLO TEST: kg aggiunti al polso destro (oggetto in mano); COM invariato, inerzia scalata")
+    ap.add_argument("--mass-scale", type=float, default=1.0, help="SOLO TEST: moltiplica massa e inerzia di tutto il robot")
+    ap.add_argument("--domain", type=int, default=config.DOMAIN_ID, help="dominio DDS (default: quello di config.py)")
+    ap.add_argument("--iface", default=config.INTERFACE, help="interfaccia di rete DDS (default: quella di config.py)")
     ap.add_argument("--out", default=str(HERE / "out" / "prova"))  # cartella di uscita
     args = ap.parse_args()  # leggo
     Path(args.out).mkdir(parents=True, exist_ok=True)  # creo la cartella
@@ -53,6 +57,15 @@ def main():  # tutto il programma
     model = mujoco.MjModel.from_xml_path(str(R1_SCENE))  # modello: robot sul pavimento
     model.opt.timestep = config.SIMULATE_DT  # passo 0,005 s come unitree_mujoco
     data = mujoco.MjData(model)  # stato
+    if args.mass_scale != 1.0:  # SOLO TEST: robot piu' pesante o piu' leggero del modello
+        model.body_mass[:] *= args.mass_scale  # massa di ogni corpo
+        model.body_inertia[:] *= args.mass_scale  # e inerzia nella stessa proporzione (stessa densita', stessa forma)
+    if args.payload > 0.0:  # SOLO TEST: oggetto in mano
+        wrist = model.body("right_wrist_roll_link").id  # corpo del polso destro
+        ratio = (model.body_mass[wrist] + args.payload) / model.body_mass[wrist]  # di quanto cresce la massa del corpo
+        model.body_mass[wrist] += args.payload  # aggiungo la massa
+        model.body_inertia[wrist] *= ratio  # inerzia scalata di pari misura (approssimazione: un oggetto vero sta fuori dal centro del polso)
+    mujoco.mj_setConst(model, data)  # ricalcolo le grandezze derivate dalle masse (massa totale di ogni ramo, ecc.)
     # Condizione iniziale: il robot parte GIA' IN PIEDI nella posa di default della policy (stessa del training: bacino a 0,76 m).
     # Partendo con i giunti a zero e senza sostegno cade durante la rampa iniziale (verificato: caduto a 1,2 s).
     meta = ort.InferenceSession(str(HERE / "data" / "r1_policy_lungo1.onnx"), providers=["CPUExecutionProvider"]).get_modelmeta().custom_metadata_map
@@ -68,6 +81,11 @@ def main():  # tutto il programma
     floor_id = model.geom("floor").id  # indice della geometria "pavimento"
     foot_body = {"L": model.body("left_ankle_roll_link").id, "R": model.body("right_ankle_roll_link").id}  # corpi dei due piedi
     weight_n = float(model.body_subtreemass[pelvis]) * G  # peso del robot in newton (massa di tutto cio' che sta sotto il bacino)
+    act_names = [model.actuator(i).name for i in range(model.nu)]  # nomi degli attuatori
+    act_joint = model.actuator_trnid[:, 0]  # giunto mosso da ciascun attuatore
+    act_dof = model.jnt_dofadr[act_joint]  # posizione del giunto nel vettore delle forze generalizzate
+    act_lim = np.where(model.jnt_actfrclimited[act_joint] > 0, model.jnt_actfrcrange[act_joint, 1], np.inf)  # coppia massima del giunto (inf = nessun limite)
+    tau = {"dem": np.zeros(model.nu), "app": np.zeros(model.nu), "sat": np.zeros(model.nu), "n": 0}  # massimi di coppia richiesta e applicata, passi al limite, passi totali
 
     def floor_contacts():  # contatti con il pavimento: quanti per piede, forza normale per piede, quanti da altre parti del corpo
         count = {"L": 0, "R": 0, "other": 0}  # numero di contatti: piede sinistro, destro, altre parti
@@ -88,9 +106,10 @@ def main():  # tutto il programma
             force[key] += float(wrench[0])  # la componente 0 e' la forza NORMALE (perpendicolare al pavimento)
         return count, force  # risultati
 
-    ChannelFactoryInitialize(config.DOMAIN_ID, config.INTERFACE)  # DDS: dominio 1, interfaccia "lo"
+    ChannelFactoryInitialize(args.domain, args.iface)  # DDS: di default dominio 1, interfaccia "lo"
     bridge = Bridge(model, data)  # da ora legge rt/lowcmd e pubblica rt/lowstate
     log = {"dt_log": config.SIMULATE_DT * LOG_EVERY, "first_cmd_sim": None, "fell_at": None, "weight_n": round(weight_n, 1), "push": None,
+           "payload_kg": args.payload, "mass_scale": args.mass_scale, "tau": None,
            "t": [], "z": [], "tilt": [], "x": [], "y": [], "wave": [], "rsp": [], "rel": [],
            "cl": [], "cr": [], "fl": [], "fr": [], "c_other": [], "sim_wall_s": None}  # il log che scriveremo
     done = threading.Event()  # segnale di fine
@@ -119,6 +138,11 @@ def main():  # tutto il programma
             with locker:  # sezione protetta: la finestra non legge `data` a meta' passo
                 mujoco.mj_step(model, data)  # UN passo di fisica con i comandi arrivati dal controllore
                 step += 1  # conto il passo
+                tau["n"] += 1  # idem, per le statistiche di coppia
+                app = np.abs(data.qfrc_actuator[act_dof])  # coppia effettivamente applicata a ciascun giunto (dopo i limiti del modello)
+                tau["dem"] = np.maximum(tau["dem"], np.abs(data.ctrl))  # coppia richiesta dal PD (il bridge la scrive in ctrl): massimo visto
+                tau["app"] = np.maximum(tau["app"], app)  # massimo della coppia applicata
+                tau["sat"] += app >= 0.999 * act_lim  # un passo in piu' "al limite" per i giunti che lo toccano (bool sommati come 0/1)
                 if args.push is not None and log["push"] is None and data.time - fc >= args.push[0]:  # e' il momento della spinta (una sola volta)
                     data.qvel[0] += args.push[1]  # sommo VX alla velocita' del bacino lungo x (sistema del mondo; il robot guarda verso +x)
                     data.qvel[1] += args.push[2]  # sommo VY lungo y (sinistra del robot)
@@ -149,6 +173,8 @@ def main():  # tutto il programma
             sleep = model.opt.timestep - (time.perf_counter() - t0)  # tempo avanzato rispetto ai 5 ms
             if sleep > 0:  # se ero piu' veloce del tempo reale...
                 time.sleep(sleep)  # ...aspetto: velocita' reale
+        log["tau"] = {"names": act_names, "limit": [None if np.isinf(v) else float(v) for v in act_lim], "demand_max": np.round(tau["dem"], 1).tolist(),
+                      "applied_max": np.round(tau["app"], 1).tolist(), "sat_frac": np.round(tau["sat"] / max(tau["n"], 1), 4).tolist()}  # coppie: richiesta, applicata, frazione di tempo al limite
         log["first_cmd_sim"] = bridge.first_cmd_sim  # annoto il tempo del primo comando
         log["sim_wall_s"] = round(time.perf_counter() - t_wall0, 1)  # secondi reali impiegati
         done.set()  # avviso il programma principale

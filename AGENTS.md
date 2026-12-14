@@ -56,7 +56,7 @@
 | Controllore della policy (nostro) | `~/workspace/unitree_sdk2_python/example/r1/low_level/r1_velocity_policy_controller.py` |
 | Policy addestrata | `~/unitree-r1-experiments/unitree_rl_mjlab/policies/r1_velocity_lungo1/policy.onnx` (845 KB) |
 | **Progetto isolato «saluta la persona»** (camera simulata + YOLO + saluto, simulazione con DDS) | `~/unitree-r1-experiments/demos/greet_unitree_mujoco/`: ha **README.md, AGENTS.md e guida propri** (`docs/guida.md`); non mescolarlo con questo file |
-| **Progetto isolato «equilibrio mentre saluta»** (R1 a terra, policy `lungo1` + saluto sul braccio destro, solo simulazione) | `~/unitree-r1-experiments/demos/stand_wave_mujoco/` (README, AGENTS e guida propri). Esito: con osservazioni vere cade 10/10; nascondendo alla policy le osservazioni del braccio destro resta in piedi 10/10. |
+| **Progetto isolato «equilibrio mentre saluta»** (R1 a terra, policy `lungo1` + saluto sul braccio destro, solo simulazione) | `~/unitree-r1-experiments/demos/stand_wave_mujoco/` (README, AGENTS e guida propri). Esito: con osservazioni vere cade 10/10; nascondendo alla policy le osservazioni del braccio destro resta in piedi 10/10. Robustezza (2026-12-11): regge ritardo ≤40 ms, +2 kg, massa ×0,9–1,2, guadagni ×0,7–1,15 uno alla volta; insieme cade. |
 | Run di training originale | `~/workspace/unitree_rl_mjlab/logs/rsl_rl/r1_velocity/2026-10-28_09-49-03_lungo1/` (`model_0…2999.pt`, `policy.onnx`, `params/`) |
 | Sincronizza cloni → repo | `~/unitree-r1-experiments/sync.sh` (solo `unitree_mujoco` e `unitree_sdk2_python`; **non** tocca `unitree_rl_mjlab/`) |
 

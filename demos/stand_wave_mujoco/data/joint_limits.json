@@ -1,0 +1,170 @@
+{
+ "left_hip_pitch_joint": {
+  "range": [
+   -2.93215,
+   2.54818
+  ],
+  "torque": 60.0
+ },
+ "left_hip_roll_joint": {
+  "range": [
+   -1.0472,
+   1.74533
+  ],
+  "torque": 60.0
+ },
+ "left_hip_yaw_joint": {
+  "range": [
+   -2.7402,
+   2.7402
+  ],
+  "torque": 60.0
+ },
+ "left_knee_joint": {
+  "range": [
+   -0.174533,
+   2.42601
+  ],
+  "torque": 60.0
+ },
+ "left_ankle_pitch_joint": {
+  "range": [
+   -0.87266,
+   0.57596
+  ],
+  "torque": 50.0
+ },
+ "left_ankle_roll_joint": {
+  "range": [
+   -0.2618,
+   0.2618
+  ],
+  "torque": 50.0
+ },
+ "right_hip_pitch_joint": {
+  "range": [
+   -2.93215,
+   2.54818
+  ],
+  "torque": 60.0
+ },
+ "right_hip_roll_joint": {
+  "range": [
+   -1.74533,
+   1.0472
+  ],
+  "torque": 60.0
+ },
+ "right_hip_yaw_joint": {
+  "range": [
+   -2.7402,
+   2.7402
+  ],
+  "torque": 60.0
+ },
+ "right_knee_joint": {
+  "range": [
+   -0.17453,
+   2.42601
+  ],
+  "torque": 60.0
+ },
+ "right_ankle_pitch_joint": {
+  "range": [
+   -0.87266,
+   0.57596
+  ],
+  "torque": 50.0
+ },
+ "right_ankle_roll_joint": {
+  "range": [
+   -0.261799,
+   0.261799
+  ],
+  "torque": 50.0
+ },
+ "waist_roll_joint": {
+  "range": [
+   -0.5236,
+   0.5236
+  ],
+  "torque": 60.0
+ },
+ "waist_yaw_joint": {
+  "range": [
+   -2.618,
+   2.618
+  ],
+  "torque": 60.0
+ },
+ "left_shoulder_pitch_joint": {
+  "range": [
+   -3.1416,
+   2.0944
+  ],
+  "torque": 60.0
+ },
+ "left_shoulder_roll_joint": {
+  "range": [
+   -0.22689,
+   2.4784
+  ],
+  "torque": 60.0
+ },
+ "left_shoulder_yaw_joint": {
+  "range": [
+   -1.9199,
+   1.9199
+  ],
+  "torque": 33.0
+ },
+ "left_elbow_joint": {
+  "range": [
+   -0.97564,
+   2.1852
+  ],
+  "torque": 33.0
+ },
+ "left_wrist_roll_joint": {
+  "range": [
+   -1.9199,
+   1.9199
+  ],
+  "torque": 33.0
+ },
+ "right_shoulder_pitch_joint": {
+  "range": [
+   -3.1416,
+   2.0944
+  ],
+  "torque": 60.0
+ },
+ "right_shoulder_roll_joint": {
+  "range": [
+   -2.47849,
+   0.2268
+  ],
+  "torque": 60.0
+ },
+ "right_shoulder_yaw_joint": {
+  "range": [
+   -1.9199,
+   1.9199
+  ],
+  "torque": 33.0
+ },
+ "right_elbow_joint": {
+  "range": [
+   -0.97564,
+   2.1852
+  ],
+  "torque": 33.0
+ },
+ "right_wrist_roll_joint": {
+  "range": [
+   -1.9199,
+   1.9199
+  ],
+  "torque": 33.0
+ }
+}

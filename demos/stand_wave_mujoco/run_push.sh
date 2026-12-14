@@ -11,8 +11,8 @@ SCEN="${1:-A D}"; TIMES="${PUSH_TIMES:-5.4 7.0}"; MAGS="${PUSH_MAGS:-0.5 0.8 1.1
 cd "$HERE"
 for s in $SCEN; do
   case "$s" in
-    A) CTL_ARGS="--vx 0.0 --stand-time 0.0" ;;                                          # riferimento: nessun saluto
-    D) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs" ;;          # saluto con osservazioni del braccio azzerate
+    A) CTL_ARGS="--vx 0.0 --stand-time 0.0 --test-marker" ;;                                          # riferimento: nessun saluto
+    D) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs --test-marker" ;;          # saluto con osservazioni del braccio azzerate
     *) echo "scenario sconosciuto: $s"; exit 1 ;;
   esac
   for d in x+ x- y+ y-; do                                                              # direzioni: avanti, indietro, sinistra, destra del robot

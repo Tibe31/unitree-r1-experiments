@@ -12,11 +12,11 @@ cd "$HERE"
 OUT_ROOT="${OUT_ROOT:-out}"
 for s in $LIST; do
   case "$s" in                                               # parametri del controllore per ogni prova
-    A) CTL_ARGS="--vx 0.0 --stand-time 0.0" ;;                                # fermo, il braccio lo decide la policy
-    B) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0" ;;               # fermo, saluto 5 s dopo l'avvio della policy
-    C) CTL_ARGS="--vx 0.3 --stand-time 0.0 --wave-start 5.0" ;;               # camminata lenta (0,3 m/s), saluto a regime
-    D) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs" ;;   # come B, ma la policy non vede il braccio destro
-    E) CTL_ARGS="--vx 0.3 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs" ;;   # come C, ma la policy non vede il braccio destro
+    A) CTL_ARGS="--vx 0.0 --stand-time 0.0 --test-marker" ;;                                # fermo, il braccio lo decide la policy
+    B) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0 --test-marker" ;;               # fermo, saluto 5 s dopo l'avvio della policy
+    C) CTL_ARGS="--vx 0.3 --stand-time 0.0 --wave-start 5.0 --test-marker" ;;               # camminata lenta (0,3 m/s), saluto a regime
+    D) CTL_ARGS="--vx 0.0 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs --test-marker" ;;   # come B, ma la policy non vede il braccio destro
+    E) CTL_ARGS="--vx 0.3 --stand-time 0.0 --wave-start 5.0 --mask-arm-obs --test-marker" ;;   # come C, ma la policy non vede il braccio destro
     *) echo "prova sconosciuta: $s"; exit 1 ;;
   esac
   for r in $(seq 1 "$REPS"); do
