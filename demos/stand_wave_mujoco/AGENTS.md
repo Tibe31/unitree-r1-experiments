@@ -11,7 +11,7 @@ Verificare in simulazione se la policy `lungo1` (24 giunti, camminata) resta in 
 - Spinte (2026-12-10, guida 6c): nessuna caduta fino a 1,1 m/s (training: 0,5) in A e D; cadute da 1,6 (D) o 1,6-2,2 (A) m/s. Il margine di D è appena più basso.
 - Robustezza (2026-12-11, guida 6d): un'imperfezione per volta **regge** ritardo comando ≤40 ms (cade a 60), +2 kg al polso, massa ×0,9–1,2, guadagni ×0,7–1,15. **Insieme** (40 ms + 1 kg + guadagni ×0,85) D cade 4/4, A resta in piedi. Con 40 ms o guadagni ×0,7 cade anche con una spinta da 1,1 m/s. Il modello HA limiti di coppia (33–60 N·m): una frase del piano che diceva il contrario era sbagliata.
 - Non provato: ritardo dello stato (implementato, `--state-delay-ms`), attrito, rumore sensori, robot reale. Senza ritardo le ripetizioni sono deterministiche; col ritardo (orologio reale) no, ma le ripetute coincidono.
-- Riferimento dei prossimi passi: ritardo dello stato; decidere se un nuovo training con braccia casuali + randomizzazione di ritardo/massa/guadagni (soluzione pulita); lista "cosa manca prima del robot reale" nel README.
+- Riferimento dei prossimi passi: ritardo dello stato; **training più robusto con architettura 3 (gambe e vita apprese, braccia pilotate da fuori con generatore casuale; guida sezione 7, non implementata)** e randomizzazione di ritardo/massa/guadagni; lista "cosa manca prima del robot reale" nel README.
 
 ## Regole specifiche
 1. Due processi separati (`sim_ground.py`, `wave_controller.py`) che parlano **solo via DDS** (dominio 1, `lo`). Non fonderli in un programma.
