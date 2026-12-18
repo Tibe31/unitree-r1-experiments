@@ -4,9 +4,24 @@ Esperimenti di controllo del robot **Unitree R1** in simulazione (MuJoCo): esemp
 come funziona il ciclo controllore <-> robot e un controllore che fa **camminare** il robot con una policy di
 reinforcement learning addestrata con [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab).
 
-Questo repository contiene **solo i file modificati o aggiunti** rispetto ai due repository ufficiali di Unitree.
-Vanno copiati sopra i cloni originali, nello stesso percorso. Fa eccezione la cartella `unitree_rl_mjlab/`, che non
-e' una copia da sovrapporre a un clone ma raccoglie versioni, comandi, parametri e la policy addestrata.
+Le cartelle `unitree_mujoco/` e `unitree_sdk2_python/` contengono **solo i file modificati o aggiunti** rispetto ai due
+repository ufficiali di Unitree: vanno copiati sopra i cloni originali, nello stesso percorso. Il resto del repository
+(guida, policy addestrata, progetti isolati in `demos/`) e' descritto qui sotto.
+
+## Struttura del repository
+
+| Percorso | Cosa contiene |
+|---|---|
+| `unitree_mujoco/`, `unitree_sdk2_python/` | **overlay** da copiare sopra i cloni ufficiali (esempi a basso livello e controllore della policy; sezioni seguenti) |
+| `unitree_rl_mjlab/` | **non** e' un overlay: README, versioni dei pacchetti, policy addestrata `lungo1`, `agent.yaml`, `env.yaml` |
+| `docs/guida_unitree_r1_rl.md` | guida cronologica principale (comandi, errori, concetti; distingue verificato / non verificato) |
+| `demos/greet_unitree_mujoco/` | progetto isolato **«saluta la persona»**: camera simulata + YOLO + saluto, simulazione con DDS |
+| `demos/stand_wave_mujoco/` | progetto isolato **«equilibrio mentre saluta»**: policy `lungo1` a terra + saluto del braccio destro; prove di spinta, robustezza a ritardo/massa/guadagni, livello di sicurezza; la sua guida contiene anche il piano del training robusto (sezioni 7-9), **non ancora implementato** |
+| `AGENTS.md` | contesto del progetto per chi riparte da zero (utente, regole di lavoro, stato) |
+| `sync.sh` | copia nel repo i file modificati dei cloni in `~/workspace` (`-n` = anteprima) |
+
+Ogni progetto in `demos/` e' **isolato**: ha README, AGENTS.md e guida propri e un proprio ambiente Python; non mescolarli.
+Il simulatore e il controllore parlano solo via DDS, come con il robot vero.
 
 Chi lavora nel workspace (`~/workspace`, dove stanno i cloni e il virtualenv) aggiorna questo repository con
 `./sync.sh`, che copia qui dentro i file modificati o nuovi trovati in `~/workspace`; poi si fa il commit. Git non puo' tracciare file
